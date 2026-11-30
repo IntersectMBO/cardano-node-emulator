@@ -91,12 +91,16 @@
 
               LANG = "C.UTF-8";
 
+              ## The `curl` used by `cabal` to download packages does not find
+              ## the system certificates on its own.
+              CURL_CA_BUNDLE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+
             in
             {
               ci = pkgs.mkShell {
                 inherit buildInputs;
                 inherit LD_LIBRARY_PATH;
-                inherit LANG;
+                inherit LANG CURL_CA_BUNDLE;
               };
 
               default = pkgs.mkShell {
@@ -108,7 +112,7 @@
                 ];
 
                 inherit LD_LIBRARY_PATH;
-                inherit LANG;
+                inherit LANG CURL_CA_BUNDLE;
 
                 # In addition to the pre-commit hooks, this redefines a cabal
                 # command that gets rid of annoying "Writing: .....*.html" output

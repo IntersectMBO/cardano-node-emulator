@@ -191,8 +191,8 @@ instance ShowBS V4.TopTxInfoSimplified where
       <> showBS ttisGuards
       <> "required top-level guards:"
       <> showBS ttisRequiredTopLevelGuards
-      <> "script purposes:"
-      <> showBS ttisScriptPurposes
+      <> "redeemer hashes:"
+      <> showBS ttisRedeemerHashes
       <> "datums:"
       <> showBS ttisData
       <> "votes:"

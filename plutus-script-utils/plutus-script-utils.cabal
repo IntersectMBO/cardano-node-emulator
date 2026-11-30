@@ -85,7 +85,7 @@ library
     , hashable
     , mtl
     , plutus-core
-    , plutus-ledger-api ==1.45.*
+    , plutus-ledger-api ==1.71.0.0
     , plutus-tx
     , plutus-tx-plugin
     , prettyprinter

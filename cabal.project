@@ -12,8 +12,8 @@ repository cardano-haskell-packages
     d4a35cd3121aa00d18544bb0ac01c3e1691d618f462c46129271bccf39f7e8ee
 
 index-state:
-  , hackage.haskell.org 2026-11-01T22:13:13Z
-  , cardano-haskell-packages 2026-10-30T18:36:41Z
+  , hackage.haskell.org 2026-11-22T20:50:17Z
+  , cardano-haskell-packages 2026-11-18T19:33:14Z
 
 packages: plutus-ledger
           plutus-script-utils

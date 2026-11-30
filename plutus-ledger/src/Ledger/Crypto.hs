@@ -127,7 +127,7 @@ signedBy (Signature s) (PubKey k) payload =
 
 -- | Sign the hash of a transaction using a private key and passphrase.
 signTx :: TxId -> Crypto.XPrv -> Passphrase -> Signature
-signTx (TxId txId) = sign txId
+signTx (TxId txId) = sign (fromBuiltin txId :: BS.ByteString)
 
 -- | Sign the hash of a transaction using a private key that has no passphrase.
 signTx' :: TxId -> Crypto.XPrv -> Signature

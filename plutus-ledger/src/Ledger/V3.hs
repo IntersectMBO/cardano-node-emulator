@@ -8,6 +8,8 @@ import Ledger.Orphans ()
 import Ledger.Scripts as Export
 import Ledger.Slot as Export
 import Ledger.Tx as Export
-import Ledger.V3.Scripts as Export
+import Ledger.V3.Address as Export
+import Ledger.V3.CardanoAPI as Export
+import Ledger.V3.Scripts ()
 import Ledger.V3.Typed ()
 import Ledger.Value.CardanoAPI as Export hiding (singleton)

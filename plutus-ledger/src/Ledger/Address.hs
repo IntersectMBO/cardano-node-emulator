@@ -19,74 +19,121 @@ module Ledger.Address
     StakePubKeyHash (..),
     ToWitness (..),
     ToCardanoAddress (..),
-    fromCardanoAddress,
+
+    -- * From @cardano-api@ to Plutus (independent of the Plutus version)
+    fromByronAddress,
     fromKeyHash,
     fromScriptHash,
-    fromByronAddress,
     fromCardanoStakeCredential,
+    cardanoAddressCredential,
+    cardanoStakeCredential,
+    cardanoPubKeyHash,
+    toPlutusPubKeyHash,
+
+    -- * From Plutus to @cardano-api@ (independent of the Plutus version)
+    toCardanoApiScriptHash,
+    toCardanoPaymentKeyHash,
+    toCardanoStakeKeyHash,
+    toCardanoPaymentCredential,
+    toCardanoStakeCredential,
+
+    -- * Keys
     paymentPubKeyHash,
-    pubKeyHashAddress,
-    pubKeyAddress,
-    scriptValidatorHashAddress,
-    stakePubKeyHashCredential,
-    stakeValidatorHashCredential,
     xprvToPaymentPubKey,
     xprvToPaymentPubKeyHash,
-    xprvToAccountId,
     xprvToStakePubKey,
     xprvToStakePubKeyHash,
+    xprvToStakeCredential,
+    stakePubKeyHashCredential,
+    stakeValidatorHashCredential,
   )
 where
 
 import Cardano.Api qualified as C
 import Cardano.Api.Byron qualified as Byron
-import Cardano.Api.Ledger qualified as C
 import Cardano.Chain.Common (addrToBase58)
 import Cardano.Crypto.Wallet qualified as Crypto
 import Codec.Serialise (Serialise)
 import Data.Aeson (FromJSON, FromJSONKey, ToJSON, ToJSONKey)
+import Data.ByteString qualified as BS
 import Data.Hashable (Hashable)
 import GHC.Generics (Generic)
-import Ledger.Address.Orphans as Export ()
+import Ledger.Address.Orphans ()
 import Ledger.Common (LedgerAddress)
-import Ledger.Crypto (PubKey (PubKey), PubKeyHash (PubKeyHash), pubKeyHash, toPublicKey)
+import Ledger.Crypto (PubKey, pubKeyHash, toPublicKey)
 import Ledger.Orphans ()
 import Ledger.Scripts (toCardanoScriptHash)
+import Ledger.Tx.CardanoAPI.Error (ToCardanoError, deserialiseFromRawBytes, tag)
 import Plutus.Script.Utils.Scripts qualified as PSU
-import PlutusLedgerApi.V4 qualified as Api
+import PlutusLedgerApi.V1.Credential (Credential (PubKeyCredential, ScriptCredential))
+import PlutusLedgerApi.V1.Crypto (PubKeyHash (PubKeyHash))
+import PlutusLedgerApi.V1.Scripts (ScriptHash (ScriptHash))
 import PlutusTx qualified
 import PlutusTx.Lift (makeLift)
 import PlutusTx.Prelude qualified as PlutusTx
 import Prettyprinter (Pretty)
 
-fromByronAddress :: Byron.Address -> Api.Credential
-fromByronAddress = Api.PubKeyCredential . PubKeyHash . PlutusTx.toBuiltin . addrToBase58
+fromByronAddress :: Byron.Address -> Credential
+fromByronAddress = PubKeyCredential . PubKeyHash . PlutusTx.toBuiltin . addrToBase58
 
 fromKeyHash :: (C.SerialiseAsRawBytes (C.Hash key)) => C.Hash key -> PubKeyHash
 fromKeyHash = PubKeyHash . PlutusTx.toBuiltin . C.serialiseToRawBytes
 
-fromScriptHash :: C.ScriptHash -> Api.ScriptHash
-fromScriptHash = Api.ScriptHash . PlutusTx.toBuiltin . C.serialiseToRawBytes
+toPlutusPubKeyHash :: C.Hash C.PaymentKey -> PubKeyHash
+toPlutusPubKeyHash = fromKeyHash
 
-fromShelleyCredential :: C.Credential C.Payment -> Api.Credential
-fromShelleyCredential =
-  ( \case
-      C.PaymentCredentialByKey paymentKeyHash -> Api.PubKeyCredential $ fromKeyHash paymentKeyHash
-      C.PaymentCredentialByScript scriptHash -> Api.ScriptCredential $ fromScriptHash scriptHash
-  )
-    . C.fromShelleyPaymentCredential
+fromScriptHash :: C.ScriptHash -> ScriptHash
+fromScriptHash = ScriptHash . PlutusTx.toBuiltin . C.serialiseToRawBytes
 
-fromCardanoStakeCredential :: C.StakeCredential -> Api.Credential
-fromCardanoStakeCredential (C.StakeCredentialByKey stakeKeyHash) = Api.PubKeyCredential $ fromKeyHash stakeKeyHash
-fromCardanoStakeCredential (C.StakeCredentialByScript scriptHash) = Api.ScriptCredential $ fromScriptHash scriptHash
+fromCardanoStakeCredential :: C.StakeCredential -> Credential
+fromCardanoStakeCredential (C.StakeCredentialByKey stakeKeyHash) = PubKeyCredential $ fromKeyHash stakeKeyHash
+fromCardanoStakeCredential (C.StakeCredentialByScript scriptHash) = ScriptCredential $ fromScriptHash scriptHash
 
-fromCardanoAddress :: LedgerAddress -> Api.Address
-fromCardanoAddress (C.AddressInEra C.ByronAddressInAnyEra (C.ByronAddress address)) =
-  Api.Address (fromByronAddress address) Nothing
-fromCardanoAddress (C.AddressInEra _ (C.ShelleyAddress _ paymentCredential (C.fromShelleyStakeReference -> C.StakeAddressByValue stakeCredential))) =
-  Api.Address (fromShelleyCredential paymentCredential) (Just (Api.AccountId $ fromCardanoStakeCredential stakeCredential))
-fromCardanoAddress (C.AddressInEra _ (C.ShelleyAddress _ paymentCredential _)) =
-  Api.Address (fromShelleyCredential paymentCredential) Nothing
+-- | The payment credential of a Cardano address. Byron addresses are
+-- represented by their base58 encoding as a public key hash.
+cardanoAddressCredential :: C.AddressInEra era -> Credential
+cardanoAddressCredential (C.AddressInEra C.ByronAddressInAnyEra (C.ByronAddress address)) = fromByronAddress address
+cardanoAddressCredential (C.AddressInEra _ (C.ShelleyAddress _ paymentCredential _)) =
+  case C.fromShelleyPaymentCredential paymentCredential of
+    C.PaymentCredentialByKey paymentKeyHash -> PubKeyCredential $ fromKeyHash paymentKeyHash
+    C.PaymentCredentialByScript scriptHash -> ScriptCredential $ fromScriptHash scriptHash
+
+-- | The staking credential of a Cardano address, if any. Staking pointers are not supported.
+cardanoStakeCredential :: C.AddressInEra era -> Maybe Credential
+cardanoStakeCredential (C.AddressInEra C.ByronAddressInAnyEra _) = Nothing
+cardanoStakeCredential (C.AddressInEra _ (C.ShelleyAddress _ _ stakeAddressReference)) =
+  case C.fromShelleyStakeReference stakeAddressReference of
+    C.NoStakeAddress -> Nothing
+    C.StakeAddressByValue stakeCredential -> Just $ fromCardanoStakeCredential stakeCredential
+    C.StakeAddressByPointer {} -> Nothing
+
+toCardanoApiScriptHash :: ScriptHash -> Either ToCardanoError C.ScriptHash
+toCardanoApiScriptHash (ScriptHash bs) =
+  tag "toCardanoApiScriptHash" $ deserialiseFromRawBytes C.AsScriptHash $ PlutusTx.fromBuiltin bs
+
+toCardanoPaymentKeyHash :: PubKeyHash -> Either ToCardanoError (C.Hash C.PaymentKey)
+toCardanoPaymentKeyHash (PubKeyHash bs) =
+  let bsx = PlutusTx.fromBuiltin bs
+      tg = "toCardanoPaymentKeyHash (" <> show (BS.length bsx) <> " bytes)"
+   in tag tg $ deserialiseFromRawBytes (C.AsHash C.AsPaymentKey) bsx
+
+toCardanoStakeKeyHash :: PubKeyHash -> Either ToCardanoError (C.Hash C.StakeKey)
+toCardanoStakeKeyHash (PubKeyHash bs) =
+  tag "toCardanoStakeKeyHash" $
+    deserialiseFromRawBytes (C.AsHash C.AsStakeKey) (PlutusTx.fromBuiltin bs)
+
+toCardanoPaymentCredential :: Credential -> Either ToCardanoError C.PaymentCredential
+toCardanoPaymentCredential (PubKeyCredential pkh) = C.PaymentCredentialByKey <$> toCardanoPaymentKeyHash pkh
+toCardanoPaymentCredential (ScriptCredential sh) = C.PaymentCredentialByScript <$> toCardanoApiScriptHash sh
+
+toCardanoStakeCredential :: Credential -> Either ToCardanoError C.StakeCredential
+toCardanoStakeCredential (PubKeyCredential pkh) = C.StakeCredentialByKey <$> toCardanoStakeKeyHash pkh
+toCardanoStakeCredential (ScriptCredential sh) = C.StakeCredentialByScript <$> toCardanoApiScriptHash sh
+
+cardanoPubKeyHash :: C.AddressInEra era -> Maybe PubKeyHash
+cardanoPubKeyHash addr = case cardanoAddressCredential addr of
+  PubKeyCredential x -> Just x
+  _ -> Nothing
 
 newtype PaymentPrivateKey = PaymentPrivateKey {unPaymentPrivateKey :: Crypto.XPrv}
 
@@ -136,40 +183,22 @@ makeLift ''StakePubKeyHash
 xprvToStakePubKeyHash :: Crypto.XPrv -> StakePubKeyHash
 xprvToStakePubKeyHash = StakePubKeyHash . pubKeyHash . toPublicKey
 
-xprvToAccountId :: Crypto.XPrv -> Api.AccountId
-xprvToAccountId = stakePubKeyHashCredential . xprvToStakePubKeyHash
+xprvToStakeCredential :: Crypto.XPrv -> Credential
+xprvToStakeCredential = stakePubKeyHashCredential . xprvToStakePubKeyHash
 
 {-# INLINEABLE paymentPubKeyHash #-}
 paymentPubKeyHash :: PaymentPubKey -> PaymentPubKeyHash
 paymentPubKeyHash = PaymentPubKeyHash . pubKeyHash . unPaymentPubKey
 
--- | The address that should be targeted by a transaction output locked by the
--- given public payment key (with its staking credentials).
-{-# INLINEABLE pubKeyHashAddress #-}
-pubKeyHashAddress :: PaymentPubKeyHash -> Maybe Api.AccountId -> Api.Address
-pubKeyHashAddress = Api.Address . Api.PubKeyCredential . unPaymentPubKeyHash
-
--- | The address that should be targeted by a transaction output locked by the
--- given public key.  (with its staking credentials).
-{-# INLINEABLE pubKeyAddress #-}
-pubKeyAddress :: PaymentPubKey -> Maybe Api.AccountId -> Api.Address
-pubKeyAddress = Api.Address . Api.PubKeyCredential . pubKeyHash . unPaymentPubKey
-
--- | The address that should be used by a transaction output locked by the given
--- validator script (with its staking credentials).
-{-# INLINEABLE scriptValidatorHashAddress #-}
-scriptValidatorHashAddress :: PSU.ValidatorHash -> Maybe Api.AccountId -> Api.Address
-scriptValidatorHashAddress = Api.Address . Api.ScriptCredential . Api.ScriptHash . PSU.getValidatorHash
-
--- | Construct a `AccountId` from a public key hash.
+-- | The staking 'Credential' of a public key hash.
 {-# INLINEABLE stakePubKeyHashCredential #-}
-stakePubKeyHashCredential :: StakePubKeyHash -> Api.AccountId
-stakePubKeyHashCredential = Api.AccountId . Api.PubKeyCredential . unStakePubKeyHash
+stakePubKeyHashCredential :: StakePubKeyHash -> Credential
+stakePubKeyHashCredential = PubKeyCredential . unStakePubKeyHash
 
--- | Construct a `AccountId` from a validator script hash.
+-- | The staking 'Credential' of a stake validator hash.
 {-# INLINEABLE stakeValidatorHashCredential #-}
-stakeValidatorHashCredential :: PSU.StakeValidatorHash -> Api.AccountId
-stakeValidatorHashCredential = Api.AccountId . Api.ScriptCredential . Api.ScriptHash . PSU.getStakeValidatorHash
+stakeValidatorHashCredential :: PSU.StakeValidatorHash -> Credential
+stakeValidatorHashCredential = ScriptCredential . ScriptHash . PSU.getStakeValidatorHash
 
 class ToWitness a where
   toWitness :: a -> C.ShelleyWitnessSigningKey

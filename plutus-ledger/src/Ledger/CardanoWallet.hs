@@ -55,25 +55,24 @@ import Data.Maybe (fromMaybe)
 import Data.Text qualified as T
 import GHC.Generics (Generic)
 import Ledger.Address
-  ( CardanoAddress,
-    PaymentPrivateKey (PaymentPrivateKey, unPaymentPrivateKey),
+  ( PaymentPrivateKey (PaymentPrivateKey, unPaymentPrivateKey),
     PaymentPubKey (PaymentPubKey, unPaymentPubKey),
     PaymentPubKeyHash (PaymentPubKeyHash, unPaymentPubKeyHash),
     StakePrivateKey (StakePrivateKey, unStakePrivateKey),
     StakePubKey (StakePubKey, unStakePubKey),
     StakePubKeyHash (StakePubKeyHash, unStakePubKeyHash),
-    stakePubKeyHashCredential,
   )
-import Ledger.Common (testnet)
+import Ledger.Common (LedgerAddress, testnet)
 import Ledger.Crypto (PubKey (..))
 import Ledger.Crypto qualified as Crypto
-import Ledger.Tx.CardanoAPI.Internal qualified as Tx
+import Ledger.V1.Address (stakePubKeyHashStakingCredential, toCardanoAddressInEra)
 import PlutusLedgerApi.V1
   ( Address (Address),
     Credential (PubKeyCredential),
     StakingCredential (StakingHash),
   )
 import PlutusLedgerApi.V1.Bytes (LedgerBytes (getLedgerBytes))
+import PlutusTx.Builtins (fromBuiltin)
 import Servant.API (FromHttpApiData, ToHttpApiData)
 
 -- * Mock private keys
@@ -170,9 +169,10 @@ fromSeedInternal seedGen bs = MockWallet {mwWalletId, mwPaymentKey, mwStakeKey, 
         fromMaybe (error "Ledger.CardanoWallet.fromSeed: digestFromByteString") $
           Crypto.digestFromByteString $
             Crypto.hashWith Crypto.Blake2b_160 $
-              getLedgerBytes $
-                getPubKey $
-                  Crypto.toPublicKey k
+              fromBuiltin $
+                getLedgerBytes $
+                  getPubKey $
+                    Crypto.toPublicKey k
     mwPaymentKey = MockPrivateKey k
     mwStakeKey = Nothing
 
@@ -193,10 +193,10 @@ knownMockWallet :: Integer -> MockWallet
 knownMockWallet = (knownMockWallets !!) . pred . fromInteger
 
 -- | A mock cardano address for the testnet network.
-mockWalletAddress :: MockWallet -> CardanoAddress
+mockWalletAddress :: MockWallet -> LedgerAddress
 mockWalletAddress =
   fromRight (error "mock wallet is invalid")
-    . Tx.toCardanoAddressInEra testnet
+    . toCardanoAddressInEra testnet
     . plutusAddress
   where
     plutusAddress mw =
@@ -230,7 +230,7 @@ stakePrivateKey w = StakePrivateKey . unMockPrivateKey <$> mwStakeKey w
 
 -- | The mock wallet's staking credentials
 stakingCredential :: MockWallet -> Maybe StakingCredential
-stakingCredential = fmap stakePubKeyHashCredential . stakePubKeyHash
+stakingCredential = fmap stakePubKeyHashStakingCredential . stakePubKeyHash
 
 knownPaymentPublicKeys :: [PaymentPubKey]
 knownPaymentPublicKeys =
@@ -246,5 +246,5 @@ knownPaymentKeys =
 knownPaymentPrivateKeys :: [PaymentPrivateKey]
 knownPaymentPrivateKeys = paymentPrivateKey <$> knownMockWallets
 
-knownAddresses :: [CardanoAddress]
+knownAddresses :: [LedgerAddress]
 knownAddresses = mockWalletAddress <$> knownMockWallets

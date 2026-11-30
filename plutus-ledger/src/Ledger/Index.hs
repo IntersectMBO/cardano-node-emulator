@@ -51,16 +51,14 @@ where
 
 import Cardano.Api qualified as C
 import Cardano.Ledger.Coin (Coin (Coin))
-import Cardano.Ledger.Conway qualified as Conway
 import Cardano.Ledger.Core (PParams, getMinCoinTxOut)
 import Cardano.Ledger.Shelley.API qualified as C.Ledger
 import Control.Lens (alaf, (&), (.~), (<&>))
-import Data.Foldable (foldl')
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Monoid (Ap (..))
 import Data.Set qualified as Set
-import Ledger.Address (CardanoAddress)
+import Ledger.Address (LedgerAddress)
 import Ledger.Blockchain
 import Ledger.Index.Internal
 import Ledger.Orphans ()
@@ -77,6 +75,7 @@ import Ledger.Tx
     txOutValue,
   )
 import Ledger.Tx.CardanoAPI (fromPlutusTxOut, toCardanoTxOutValue)
+import Ledger.Tx.CardanoAPI.Internal (EmulatorEra)
 import Ledger.Tx.Internal qualified as Tx
 import Ledger.Value.CardanoAPI (Value, lovelaceToValue)
 import PlutusLedgerApi.V1 qualified as PV1
@@ -88,7 +87,7 @@ initialise :: Blockchain -> UtxoIndex
 initialise = (`insertBlock` mempty) . concat
 
 -- | Create an index with a single UTxO.
-singleton :: C.TxIn -> C.TxOut C.CtxUTxO C.ConwayEra -> UtxoIndex
+singleton :: C.TxIn -> C.TxOut C.CtxUTxO EmulatorEra -> UtxoIndex
 singleton txIn txOut = C.UTxO $ Map.singleton txIn txOut
 
 -- | Update the index for the addition of a transaction.
@@ -121,7 +120,7 @@ lookup i index = case lookupUTxO i index of
   Nothing -> Nothing
 
 -- | Find an unspent transaction output (using the Ledger type) by the 'TxIn' that spends it.
-lookupUTxO :: C.TxIn -> UtxoIndex -> Maybe (C.TxOut C.CtxUTxO C.ConwayEra)
+lookupUTxO :: C.TxIn -> UtxoIndex -> Maybe (C.TxOut C.CtxUTxO EmulatorEra)
 lookupUTxO i index = Map.lookup i $ C.unUTxO index
 
 getCollateral :: UtxoIndex -> CardanoTx -> C.Value
@@ -133,7 +132,7 @@ getCollateral idx tx = case getCardanoTxTotalCollateral tx of
 
 -- | Adjust a single transaction output so it contains at least the minimum amount of Ada
 -- and return the adjustment (if any) and the updated TxOut.
-adjustTxOut :: PParams Conway.ConwayEra -> TxOut -> ([Coin], Tx.TxOut)
+adjustTxOut :: PParams (C.ShelleyLedgerEra EmulatorEra) -> TxOut -> ([Coin], Tx.TxOut)
 adjustTxOut params txOut = do
   -- Increasing the ada amount can also increase the size in bytes, so start with a rough estimated amount of ada
   let withMinAdaValue = toCardanoTxOutValue $ txOutValue txOut \/ lovelaceToValue (minAdaTxOut params txOut)
@@ -148,7 +147,7 @@ adjustTxOut params txOut = do
 
 -- | Exact computation of the mimimum Ada required for a given TxOut.
 -- TODO: Should be moved to cardano-api-extended once created
-minAdaTxOut :: PParams Conway.ConwayEra -> TxOut -> Coin
+minAdaTxOut :: PParams (C.ShelleyLedgerEra EmulatorEra) -> TxOut -> Coin
 minAdaTxOut params txOut =
   let toLovelace = Coin . C.Ledger.unCoin
       initialValue = txOutValue txOut
@@ -209,7 +208,7 @@ maxFee = PV1.Lovelace 1_000_000
 genesisTxIn :: C.TxIn
 genesisTxIn = C.TxIn (C.TxId "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62aba60e095e3ab53") (C.TxIx 40_214)
 
-createGenesisTransaction :: Map.Map CardanoAddress Value -> CardanoTx
+createGenesisTransaction :: Map.Map LedgerAddress Value -> CardanoTx
 createGenesisTransaction vals =
   let txBodyContent =
         Tx.emptyTxBodyContent

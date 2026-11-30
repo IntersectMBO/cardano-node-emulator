@@ -16,11 +16,14 @@ import Hedgehog (Property, forAll, fromGenT, property)
 import Hedgehog qualified
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Ledger (Slot (Slot))
 import Ledger.CardanoWallet qualified as CW
+import Ledger.Slot (Slot (Slot))
 import Ledger.Tx.CardanoAPI (CardanoBuildTx (CardanoBuildTx), CardanoTx (CardanoTx))
-import Ledger.Tx.CardanoAPI qualified as CardanoAPI
 import Ledger.Tx.CardanoAPISpec qualified
+import Ledger.V1.CardanoAPI qualified as V1
+import Ledger.V2.CardanoAPI qualified as V2
+import Ledger.V3.CardanoAPI qualified as V3
+import Ledger.V4.CardanoAPI qualified as V4
 import Plutus.Script.Utils.Scripts
   ( MintingPolicyHash (MintingPolicyHash),
     StakeValidatorHash (StakeValidatorHash),
@@ -159,17 +162,19 @@ byteStringJson jsonString value =
     testCase "encoding" $ HUnit.assertEqual "Simple Encode" jsonString (JSON.encode value)
   ]
 
--- | Check that Ord instances of cardano-api's 'TxIn' and plutus-ledger-api's 'TxIn' match.
+-- | Check that Ord instances of cardano-api's 'TxIn' and the output references
+-- of every Plutus version match.
 txInOrdInstanceEquivalenceTest :: Property
 txInOrdInstanceEquivalenceTest = property $ do
   txIns <- sort <$> forAll (Gen.list (Range.singleton 10) Gen.genTxIn)
-  let toPlutus = map CardanoAPI.fromCardanoTxIn
-  let plutusTxIns = sort $ toPlutus txIns
-  Hedgehog.assert $ toPlutus txIns == plutusTxIns
+  Hedgehog.assert $ map V1.fromCardanoTxIn txIns == sort (map V1.fromCardanoTxIn txIns)
+  Hedgehog.assert $ map V2.fromCardanoTxIn txIns == sort (map V2.fromCardanoTxIn txIns)
+  Hedgehog.assert $ map V3.fromCardanoTxIn txIns == sort (map V3.fromCardanoTxIn txIns)
+  Hedgehog.assert $ map V4.fromCardanoTxIn txIns == sort (map V4.fromCardanoTxIn txIns)
 
 genCardanoBuildTx :: Hedgehog.Gen CardanoBuildTx
 genCardanoBuildTx = do
-  tx <- Gen.genTxBodyContent C.ShelleyBasedEraConway
+  tx <- Gen.genTxBodyContent C.ShelleyBasedEraDijkstra
   let tx' =
         tx
           { C.txCertificates = C.TxCertificatesNone,
@@ -193,7 +198,8 @@ genCardanoTx =
       genMaryEraInCardanoModeTx,
       genAlonzoEraInCardanoModeTx,
       genBabbageEraInCardanoModeTx,
-      genConwayEraInCardanoModeTx
+      genConwayEraInCardanoModeTx,
+      genDijkstraEraInCardanoModeTx
     ]
 
 genShelleyEraInCardanoModeTx :: Hedgehog.Gen CardanoTx
@@ -225,3 +231,8 @@ genConwayEraInCardanoModeTx :: Hedgehog.Gen CardanoTx
 genConwayEraInCardanoModeTx = do
   tx <- fromGenT $ Gen.genTx C.ShelleyBasedEraConway
   pure $ CardanoTx tx C.ShelleyBasedEraConway
+
+genDijkstraEraInCardanoModeTx :: Hedgehog.Gen CardanoTx
+genDijkstraEraInCardanoModeTx = do
+  tx <- fromGenT $ Gen.genTx C.ShelleyBasedEraDijkstra
+  pure $ CardanoTx tx C.ShelleyBasedEraDijkstra

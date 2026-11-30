@@ -46,19 +46,19 @@ import Data.Map qualified as Map
 import Data.Maybe (mapMaybe)
 import Data.Set qualified as Set
 import GHC.Generics (Generic)
-import Ledger.Address (CardanoAddress)
+import Ledger.Address (LedgerAddress)
 import Ledger.Blockchain (Blockchain, OnChainTx, consumableInputs, outputsProduced, unOnChain)
 import Ledger.Tx (CardanoTx, TxOut (..), txOutAddress, txOutValue)
 
 type UtxoMap = Map C.TxIn (CardanoTx, TxOut)
 
 -- | A map of 'Address'es and their unspent outputs.
-newtype AddressMap = AddressMap {getAddressMap :: Map CardanoAddress UtxoMap}
+newtype AddressMap = AddressMap {getAddressMap :: Map LedgerAddress UtxoMap}
   deriving stock (Show, Eq, Generic)
   deriving anyclass (ToJSON, FromJSON)
 
 -- | An address map with a single unspent transaction output.
-singleton :: (CardanoAddress, C.TxIn, CardanoTx, TxOut) -> AddressMap
+singleton :: (LedgerAddress, C.TxIn, CardanoTx, TxOut) -> AddressMap
 singleton (addr, ref, tx, ot) = AddressMap $ Map.singleton addr (Map.singleton ref (tx, ot))
 
 instance Semigroup AddressMap where
@@ -70,7 +70,7 @@ instance Monoid AddressMap where
   mappend = (<>)
   mempty = AddressMap Map.empty
 
-type instance Index AddressMap = CardanoAddress
+type instance Index AddressMap = LedgerAddress
 
 type instance IxValue AddressMap = Map C.TxIn (CardanoTx, TxOut)
 
@@ -84,29 +84,29 @@ instance At AddressMap where
       s (AddressMap mp) utxo = AddressMap $ mp & at idx .~ utxo
 
 -- | Get the funds available at a particular address.
-fundsAt :: CardanoAddress -> Lens' AddressMap UtxoMap
+fundsAt :: LedgerAddress -> Lens' AddressMap UtxoMap
 fundsAt addr = at addr . non mempty
 
 -- | Add an address with no unspent outputs to a map. If the address already
 --  exists, do nothing.
-addAddress :: CardanoAddress -> AddressMap -> AddressMap
+addAddress :: LedgerAddress -> AddressMap -> AddressMap
 addAddress adr (AddressMap mp) = AddressMap $ Map.alter upd adr mp
   where
     upd :: Maybe UtxoMap -> Maybe UtxoMap
     upd = maybe (Just Map.empty) Just
 
 -- | Add a list of 'Address'es with no unspent outputs to the map.
-addAddresses :: [CardanoAddress] -> AddressMap -> AddressMap
+addAddresses :: [LedgerAddress] -> AddressMap -> AddressMap
 addAddresses = flip (foldr addAddress)
 
 -- | The total value of unspent outputs (which the map knows about) at an address.
-values :: AddressMap -> Map CardanoAddress C.Value
+values :: AddressMap -> Map LedgerAddress C.Value
 values = Map.map (fold . Map.map (txOutValue . snd)) . getAddressMap
 
 -- | Walk through the address map, applying an effectful function to each entry.
 traverseWithKey ::
   (Applicative f) =>
-  (CardanoAddress -> Map C.TxIn (CardanoTx, TxOut) -> f (Map C.TxIn (CardanoTx, TxOut))) ->
+  (LedgerAddress -> Map C.TxIn (CardanoTx, TxOut) -> f (Map C.TxIn (CardanoTx, TxOut))) ->
   AddressMap ->
   f AddressMap
 traverseWithKey f (AddressMap m) = AddressMap <$> Map.traverseWithKey f m
@@ -120,10 +120,10 @@ fromTxOutputs tx =
 
 -- | Create a map of unspent transaction outputs to their addresses (the
 -- "inverse" of an 'AddressMap', without the values)
-knownAddresses :: AddressMap -> Map C.TxIn CardanoAddress
+knownAddresses :: AddressMap -> Map C.TxIn LedgerAddress
 knownAddresses = Map.fromList . unRef . Map.toList . getAddressMap
   where
-    unRef :: [(CardanoAddress, Map C.TxIn (CardanoTx, TxOut))] -> [(C.TxIn, CardanoAddress)]
+    unRef :: [(LedgerAddress, Map C.TxIn (CardanoTx, TxOut))] -> [(C.TxIn, LedgerAddress)]
     unRef lst = do
       (a, outRefs) <- lst
       (rf, _) <- Map.toList outRefs
@@ -136,15 +136,15 @@ updateAddresses tx utxo = AddressMap $ Map.mapWithKey upd (getAddressMap utxo)
   where
     -- adds the newly produced outputs, and removes the consumed outputs, for
     -- an address `adr`
-    upd :: CardanoAddress -> Map C.TxIn (CardanoTx, TxOut) -> Map C.TxIn (CardanoTx, TxOut)
+    upd :: LedgerAddress -> Map C.TxIn (CardanoTx, TxOut) -> Map C.TxIn (CardanoTx, TxOut)
     upd adr mp = Map.union (producedAt adr) mp `Map.withoutKeys` consumedFrom adr
 
     -- The TxOutRefs produced by the transaction, for a given address
-    producedAt :: CardanoAddress -> Map C.TxIn (CardanoTx, TxOut)
+    producedAt :: LedgerAddress -> Map C.TxIn (CardanoTx, TxOut)
     producedAt adr = Map.findWithDefault mempty adr outputs
 
     -- The TxOutRefs consumed by the transaction, for a given address
-    consumedFrom :: CardanoAddress -> Set.Set C.TxIn
+    consumedFrom :: LedgerAddress -> Set.Set C.TxIn
     consumedFrom adr = Map.findWithDefault mempty adr consumedInputs
 
     AddressMap outputs = fromTxOutputs tx
@@ -162,9 +162,9 @@ updateAllAddresses tx utxo = updateAddresses tx utxo <> fromTxOutputs tx
 -- | The inputs consumed by a transaction, indexed by address.
 inputs ::
   -- | A map of 'TxOutRef's to their 'Address'es
-  Map C.TxIn CardanoAddress ->
+  Map C.TxIn LedgerAddress ->
   OnChainTx ->
-  Map CardanoAddress (Set.Set C.TxIn)
+  Map LedgerAddress (Set.Set C.TxIn)
 inputs addrs =
   Map.fromListWith Set.union
     . fmap (fmap Set.singleton . swap)

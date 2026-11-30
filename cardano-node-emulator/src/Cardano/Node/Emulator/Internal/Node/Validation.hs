@@ -34,16 +34,19 @@ import Cardano.Ledger.Alonzo.Plutus.Evaluate qualified as Alonzo
 import Cardano.Ledger.Alonzo.Rules qualified as Alonzo
 import Cardano.Ledger.Alonzo.Tx qualified as Alonzo
 import Cardano.Ledger.Coin qualified as Cardano
+import Cardano.Ledger.Compactible qualified as Compactible
 import Cardano.Ledger.Conway.Governance qualified as Conway
-import Cardano.Ledger.Conway.Rules (ConwayLedgerPredFailure (ConwayUtxowFailure))
+import Cardano.Ledger.Conway.State qualified as Conway
 import Cardano.Ledger.Core qualified as Ledger
 import Cardano.Ledger.Credential qualified as Cardano
+import Cardano.Ledger.Dijkstra (ApplyTxError (DijkstraApplyTxError))
+import Cardano.Ledger.Dijkstra.Rules (DijkstraLedgerPredFailure (DijkstraUtxowFailure), DijkstraMempoolPredFailure (LedgerFailure))
 import Cardano.Ledger.Plutus.Evaluate qualified as Ledger
 import Cardano.Ledger.Shelley.API qualified as Shelley
 import Cardano.Ledger.Shelley.LedgerState qualified as Shelley
 import Cardano.Ledger.Shelley.Rules qualified as Shelley
 import Cardano.Ledger.Shelley.Transition qualified as Shelley
-import Cardano.Ledger.UMap qualified as UM
+import Cardano.Ledger.State qualified as Ledger
 import Cardano.Node.Emulator.Internal.Node.Params
   ( EmulatorEra,
     EmulatorParams (pConfig),
@@ -51,12 +54,15 @@ import Cardano.Node.Emulator.Internal.Node.Params
     emulatorPParams,
     ledgerProtocolParameters,
   )
-import Control.Lens (Lens', makeLensesFor, over, view, (^.))
+import Control.Lens (Lens', makeLensesFor, over, view, (&), (.~), (^.))
 import Data.Bifunctor (bimap, first)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map qualified as Map
 import Data.Text qualified as Text
-import Ledger qualified as P.Ledger
+import Ledger.Blockchain qualified as P.Ledger
+import Ledger.Index qualified as P.Ledger
+import Ledger.Index.Internal qualified as P.Ledger
+import Ledger.Tx qualified as P.Ledger
 import Ledger.Tx.CardanoAPI qualified as P.Ledger
 import PlutusLedgerApi.V1 qualified as PV1
 
@@ -110,82 +116,39 @@ makeLensesFor
   ]
   ''EmulatedLedgerState
 
+accountsL' :: Lens' EmulatedLedgerState (Ledger.Accounts EmulatorEra)
+accountsL' = elsLedgerStateL . Shelley.lsCertStateL . Shelley.certDStateL . Ledger.accountsL
+
 registerStakeCredential :: Cardano.StakeCredential -> Cardano.Coin -> Cardano.Coin -> EmulatedLedgerState -> EmulatedLedgerState
 registerStakeCredential sCred reward deposit =
-  over
-    ( elsLedgerStateL
-        . Shelley.lsCertStateL
-        . Shelley.certDStateL
-        . Shelley.dsUnifiedL
-    )
-    ( UM.insert
-        sCred
-        ( UM.RDPair
-            (UM.compactCoinOrError reward)
-            (UM.compactCoinOrError deposit)
-        )
-        . UM.RewDepUView
-    )
+  over accountsL' $
+    Ledger.adjustAccountState (Ledger.balanceAccountStateL .~ Cardano.compactCoinOrError reward) sCred
+      . Conway.registerConwayAccount sCred (Cardano.compactCoinOrError deposit) Nothing
 
 -- | Sets the rewards for an existing stake credential, overriding the old one,
 -- and doing nothing if no such stake credential is found.
 setReward :: Cardano.StakeCredential -> Cardano.Coin -> EmulatedLedgerState -> EmulatedLedgerState
 setReward sCred reward =
-  over
-    ( elsLedgerStateL
-        . Shelley.lsCertStateL
-        . Shelley.certDStateL
-        . Shelley.dsUnifiedL
-    )
-    ( \umap@(UM.RewDepUView -> uview) ->
-        maybe
-          umap
-          (\rdPair -> UM.insert sCred (rdPair {UM.rdReward = UM.compactCoinOrError reward}) uview)
-          (UM.lookup sCred uview)
-    )
+  over accountsL' $
+    Ledger.adjustAccountState (Ledger.balanceAccountStateL .~ Cardano.compactCoinOrError reward) sCred
 
 -- | Gets the deposit for a stake credential
 getDeposit :: Cardano.StakeCredential -> EmulatedLedgerState -> Maybe Cardano.Coin
-getDeposit sCred =
-  (UM.rdDepositCoin <$>)
-    . UM.lookup sCred
-    . UM.RewDepUView
-    . view
-      ( elsLedgerStateL
-          . Shelley.lsCertStateL
-          . Shelley.certDStateL
-          . Shelley.dsUnifiedL
-      )
+getDeposit sCred = Ledger.lookupAccountDeposit sCred . view accountsL'
 
--- | Gets the deposit for a stake credential
+-- | Gets the reward for a stake credential
 getReward :: Cardano.StakeCredential -> EmulatedLedgerState -> Maybe Cardano.Coin
 getReward sCred =
-  (UM.rdRewardCoin <$>)
-    . UM.lookup sCred
-    . UM.RewDepUView
-    . view
-      ( elsLedgerStateL
-          . Shelley.lsCertStateL
-          . Shelley.certDStateL
-          . Shelley.dsUnifiedL
-      )
+  fmap (Compactible.fromCompact . view Ledger.balanceAccountStateL)
+    . Ledger.lookupAccountState sCred
+    . view accountsL'
 
 -- | Sets the deposit for an existing stake credential, overriding the old one,
 -- and doing nothing if no such stake credential is found.
 setDeposit :: Cardano.StakeCredential -> Cardano.Coin -> EmulatedLedgerState -> EmulatedLedgerState
 setDeposit sCred deposit =
-  over
-    ( elsLedgerStateL
-        . Shelley.lsCertStateL
-        . Shelley.certDStateL
-        . Shelley.dsUnifiedL
-    )
-    ( \umap@(UM.RewDepUView -> uview) ->
-        maybe
-          umap
-          (\rdPair -> UM.insert sCred (rdPair {UM.rdDeposit = UM.compactCoinOrError deposit}) uview)
-          (UM.lookup sCred uview)
-    )
+  over accountsL' $
+    Ledger.adjustAccountState (Ledger.depositAccountStateL .~ Cardano.compactCoinOrError deposit) sCred
 
 -- | Tampers with the Slot number
 elsSlotL :: Lens' EmulatedLedgerState C.Api.SlotNo
@@ -221,7 +184,7 @@ initialState params =
           { Shelley.ledgerSlotNo = 0,
             Shelley.ledgerIx = minBound,
             Shelley.ledgerPp = emulatorPParams params,
-            Shelley.ledgerAccount = Shelley.AccountState (Shelley.Coin 0) (Shelley.Coin 0),
+            Shelley.ledgerAccount = Ledger.ChainAccountState (Shelley.Coin 0) (Shelley.Coin 0),
             Shelley.ledgerEpochNo = Nothing
           },
       elsLedgerState = Shelley.esLState (Shelley.nesEs (Shelley.createInitialState (pConfig params)))
@@ -237,15 +200,15 @@ updateStateParams params (EmulatedLedgerState ledgerEnv ledgerState) =
 applyTx ::
   EmulatorParams ->
   EmulatedLedgerState ->
-  Ledger.Tx EmulatorEra ->
-  Either (Shelley.ApplyTxError EmulatorEra) (EmulatedLedgerState, Shelley.Validated (Ledger.Tx EmulatorEra))
+  Ledger.Tx Ledger.TopTx EmulatorEra ->
+  Either (Shelley.ApplyTxError EmulatorEra) (EmulatedLedgerState, Shelley.Validated (Ledger.Tx Ledger.TopTx EmulatorEra))
 applyTx params (EmulatedLedgerState ledgerEnv ledgerState) tx =
   first (EmulatedLedgerState ledgerEnv) <$> Shelley.applyTx (emulatorGlobals params) ledgerEnv ledgerState tx
 
 hasValidationErrors ::
   EmulatorParams ->
   EmulatedLedgerState ->
-  C.Api.Tx C.Api.ConwayEra ->
+  C.Api.Tx C.Api.DijkstraEra ->
   (EmulatedLedgerState, P.Ledger.ValidationResult)
 hasValidationErrors params ls tx =
   case validateAndApplyTx params ls tx of
@@ -266,7 +229,7 @@ hasValidationErrors params ls tx =
       -- To handle the execution units failures, we inspect the validated
       -- transaction and check if we get a @IsValid False@.
       Right _
-        | Alonzo.IsValid False <- Alonzo.isValid $ Shelley.extractTx $ P.Ledger.getOnChainTx vtx ->
+        | Alonzo.IsValid False <- Shelley.extractTx (P.Ledger.getOnChainTx vtx) ^. Alonzo.isValidTxL ->
             ( ls',
               P.Ledger.FailPhase2
                 vtx
@@ -278,10 +241,10 @@ hasValidationErrors params ls tx =
 validateAndApplyTx ::
   EmulatorParams ->
   EmulatedLedgerState ->
-  C.Api.Tx C.Api.ConwayEra ->
+  C.Api.Tx C.Api.DijkstraEra ->
   Either
     (Shelley.ApplyTxError EmulatorEra)
-    (EmulatedLedgerState, Shelley.Validated (Ledger.Tx EmulatorEra))
+    (EmulatedLedgerState, Shelley.Validated (Ledger.Tx Ledger.TopTx EmulatorEra))
 validateAndApplyTx params ledgerState (C.Api.ShelleyTx _ tx) =
   constructValidated
     (emulatorGlobals params)
@@ -307,24 +270,21 @@ constructValidated ::
   Shelley.Globals ->
   Shelley.UtxoEnv EmulatorEra ->
   Shelley.UTxOState EmulatorEra ->
-  Ledger.Tx EmulatorEra ->
-  Either (Shelley.ApplyTxError EmulatorEra) (Alonzo.AlonzoTx EmulatorEra)
+  Ledger.Tx Ledger.TopTx EmulatorEra ->
+  Either (Shelley.ApplyTxError EmulatorEra) (Ledger.Tx Ledger.TopTx EmulatorEra)
 constructValidated (Shelley.Globals {..}) (Shelley.UtxoEnv _ pp _) st tx =
   bimap
-    ( Shelley.ApplyTxError
+    ( DijkstraApplyTxError
         . (:| [])
-        . ConwayUtxowFailure
+        . LedgerFailure
+        . DijkstraUtxowFailure
         . Ledger.injectFailure
         . Alonzo.UtxosFailure
         . Ledger.injectFailure
         . Alonzo.CollectErrors
     )
     ( \sLst ->
-        Alonzo.AlonzoTx
-          (view Ledger.bodyTxL tx)
-          (view Ledger.witsTxL tx)
-          (Alonzo.IsValid (lift $ Alonzo.evalPlutusScripts sLst))
-          (view Ledger.auxDataTxL tx)
+        tx & Alonzo.isValidTxL .~ Alonzo.IsValid (lift $ Alonzo.evalPlutusScripts sLst)
     )
     (Alonzo.collectPlutusScriptsWithContext epochInfo systemStart pp tx (Shelley.utxosUtxo st))
   where
@@ -334,7 +294,7 @@ constructValidated (Shelley.Globals {..}) (Shelley.UtxoEnv _ pp _) st tx =
 unsafeMakeValid :: P.Ledger.CardanoTx -> P.Ledger.OnChainTx
 unsafeMakeValid (P.Ledger.CardanoEmulatorEraTx (C.Api.Tx txBody _)) =
   let C.Api.ShelleyTxBody _ txBody' _ _ _ _ = txBody
-      vtx :: Ledger.Tx EmulatorEra = Alonzo.AlonzoTx txBody' mempty (Alonzo.IsValid True) Shelley.SNothing
+      vtx :: Ledger.Tx Ledger.TopTx EmulatorEra = Ledger.mkBasicTx txBody' & Alonzo.isValidTxL .~ Alonzo.IsValid True
    in P.Ledger.OnChainTx $ Shelley.unsafeMakeValidated vtx
 
 validateCardanoTx ::
@@ -350,7 +310,7 @@ validateCardanoTx params ls ctx@(P.Ledger.CardanoEmulatorEraTx tx) =
 getTxExUnitsWithLogs ::
   EmulatorParams ->
   Shelley.UTxO EmulatorEra ->
-  C.Api.Tx C.Api.ConwayEra ->
+  C.Api.Tx C.Api.DijkstraEra ->
   Either P.Ledger.ValidationErrorInPhase P.Ledger.RedeemerReport
 getTxExUnitsWithLogs params utxo (C.Api.ShelleyTx _ tx) =
   traverse (either toCardanoLedgerError Right) result
@@ -364,7 +324,7 @@ getTxExUnitsWithLogs params utxo (C.Api.ShelleyTx _ tx) =
 createTransactionBody ::
   EmulatorParams ->
   P.Ledger.CardanoBuildTx ->
-  Either P.Ledger.ToCardanoError (C.Api.TxBody C.Api.ConwayEra)
+  Either P.Ledger.ToCardanoError (C.Api.TxBody C.Api.DijkstraEra)
 createTransactionBody params (P.Ledger.CardanoBuildTx bodyContent) =
   first (P.Ledger.TxBodyError . C.Api.displayError) $
     C.Api.createTransactionBody C.Api.shelleyBasedEra $

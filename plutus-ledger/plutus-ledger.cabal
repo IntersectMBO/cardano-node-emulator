@@ -27,7 +27,6 @@ library
       Ledger.Crypto
       Ledger.Crypto.Orphans
       Ledger.Data.CardanoAPI
-      Ledger.DCert.Orphans
       Ledger.Index
       Ledger.Index.Internal
       Ledger.Orphans
@@ -36,22 +35,33 @@ library
       Ledger.Slot
       Ledger.Tx
       Ledger.Tx.CardanoAPI
+      Ledger.Tx.CardanoAPI.Error
       Ledger.Tx.CardanoAPI.Internal
       Ledger.Tx.Internal
       Ledger.Tx.Orphans
       Ledger.Tx.Orphans.V3
       Ledger.V1
+      Ledger.V1.Address
+      Ledger.V1.CardanoAPI
       Ledger.V1.Orphans
       Ledger.V1.Scripts
       Ledger.V1.Typed
       Ledger.V2
+      Ledger.V2.Address
+      Ledger.V2.CardanoAPI
       Ledger.V2.Orphans
       Ledger.V2.Scripts
       Ledger.V2.Typed
       Ledger.V3
+      Ledger.V3.Address
+      Ledger.V3.CardanoAPI
       Ledger.V3.Scripts
       Ledger.V3.Typed
+      Ledger.V4
+      Ledger.V4.Address
+      Ledger.V4.CardanoAPI
       Ledger.V4.Scripts
+      Ledger.V4.Typed
       Ledger.Value.CardanoAPI
       Ledger.Value.Orphans
   other-modules:
@@ -77,6 +87,7 @@ library
     , cardano-crypto
     , cardano-crypto-class
     , cardano-ledger-alonzo
+    , cardano-ledger-binary
     , cardano-ledger-byron
     , cardano-ledger-conway
     , cardano-ledger-core
@@ -84,12 +95,11 @@ library
     , cardano-ledger-shelley
     , cborg
     , containers
-    , cryptonite >=0.25
+    , crypton
     , data-default
     , hashable
     , http-api-data
     , lens
-    , memory
     , mtl
     , newtype-generics
     , ordered-containers
@@ -99,6 +109,7 @@ library
     , plutus-tx
     , plutus-tx-plugin
     , prettyprinter
+    , ram
     , random
     , scientific
     , serialise

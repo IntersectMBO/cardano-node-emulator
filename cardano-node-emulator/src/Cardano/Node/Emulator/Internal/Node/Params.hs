@@ -27,6 +27,7 @@ module Cardano.Node.Emulator.Internal.Node.Params
     emulatorShelleyGenesisDefaults,
     emulatorAlonzoGenesisDefaults,
     emulatorConwayGenesisDefaults,
+    emulatorDijkstraGenesisDefaults,
     keptBlocks,
 
     -- * cardano-ledger specific types and conversion functions
@@ -43,14 +44,19 @@ where
 import Cardano.Api qualified as C
 import Cardano.Ledger.Alonzo.Genesis qualified as C
 import Cardano.Ledger.Alonzo.PParams qualified as C
+import Cardano.Ledger.Alonzo.Transition (alonzoInjectCostModels)
 import Cardano.Ledger.Api.PParams qualified as C
 import Cardano.Ledger.Api.Transition qualified as C
 import Cardano.Ledger.BaseTypes (ProtVer (ProtVer), boundRational, unNonZero)
-import Cardano.Ledger.Binary.Version (Version, natVersion)
-import Cardano.Ledger.Conway (ConwayEra)
+import Cardano.Ledger.Conway.Genesis qualified as C
+import Cardano.Ledger.Conway.PParams qualified as C
+import Cardano.Ledger.Core (eraProtVerLow)
+import Cardano.Ledger.Dijkstra (DijkstraEra)
 import Cardano.Ledger.Plutus.ExUnits (ExUnits (ExUnits), Prices (Prices))
 import Cardano.Ledger.Shelley.API (Coin (Coin), Globals, mkShelleyGlobals)
 import Cardano.Ledger.Shelley.API qualified as C.Ledger
+import Cardano.Ledger.Shelley.LedgerState (curPParamsEpochStateL, nesEsL)
+import Cardano.Ledger.Shelley.Transition (createInitialState)
 import Cardano.Ledger.Slot (EpochSize (EpochSize))
 import Cardano.Node.Emulator.Internal.Node.TimeSlot
   ( SlotConfig (SlotConfig, scSlotLength, scSlotZeroTime),
@@ -83,7 +89,7 @@ import PlutusLedgerApi.V1 (POSIXTime (POSIXTime, getPOSIXTime))
 import Prettyprinter (Pretty (pretty), viaShow, vsep, (<+>))
 
 -- | The default era for the emulator
-type EmulatorEra = ConwayEra
+type EmulatorEra = C.ShelleyLedgerEra C.DijkstraEra
 
 type PParams = C.PParams EmulatorEra
 
@@ -134,7 +140,7 @@ instance Pretty EmulatorParams where
 emulatorPParams :: EmulatorParams -> PParams
 emulatorPParams = pEmulatorPParams
 
-ledgerProtocolParameters :: EmulatorParams -> C.LedgerProtocolParameters C.ConwayEra
+ledgerProtocolParameters :: EmulatorParams -> C.LedgerProtocolParameters C.DijkstraEra
 ledgerProtocolParameters = C.LedgerProtocolParameters . emulatorPParams
 
 -- | Set higher limits on transaction size and execution units.
@@ -152,8 +158,9 @@ increaseTransactionLimits' size steps mem =
     f (ExUnits executionSteps executionMemory) =
       ExUnits (steps * executionSteps) (mem * executionMemory)
 
-emulatorProtocolMajorVersion :: Version
-emulatorProtocolMajorVersion = natVersion @10
+-- | The protocol version of the emulated era (the lowest one of Dijkstra).
+emulatorProtocolVersion :: ProtVer
+emulatorProtocolVersion = ProtVer (eraProtVerLow @DijkstraEra) 0
 
 defaultConfig :: TransitionConfig
 defaultConfig =
@@ -161,6 +168,7 @@ defaultConfig =
     emulatorShelleyGenesisDefaults
     emulatorAlonzoGenesisDefaults
     emulatorConwayGenesisDefaults
+    emulatorDijkstraGenesisDefaults
 
 emulatorShelleyGenesisDefaults :: C.ShelleyGenesis
 emulatorShelleyGenesisDefaults =
@@ -169,10 +177,15 @@ emulatorShelleyGenesisDefaults =
       C.sgSystemStart = posixTimeToUTCTime $ POSIXTime beginningOfTime,
       C.sgProtocolParams =
         C.sgProtocolParams C.shelleyGenesisDefaults
-          & C.ppProtocolVersionL .~ ProtVer emulatorProtocolMajorVersion 0
+          & C.ppProtocolVersionL .~ emulatorProtocolVersion
           & C.ppMinFeeBL .~ Coin 155_381
           & C.ppMinFeeAL .~ Coin 44
           & C.ppKeyDepositL .~ Coin 2_000_000
+          & C.ppPoolDepositL .~ Coin 500_000_000
+          & C.ppMinPoolCostL .~ Coin 170_000_000
+          & C.ppMaxBBSizeL .~ 90_112
+          & C.ppNOptL .~ 500
+          & C.ppA0L .~ fromJust (boundRational (3 % 10))
     }
 
 instance MonadFail (Either String) where
@@ -180,14 +193,23 @@ instance MonadFail (Either String) where
 
 emulatorAlonzoGenesisDefaults :: C.AlonzoGenesis
 emulatorAlonzoGenesisDefaults =
-  (C.alonzoGenesisDefaults C.ConwayEra)
+  C.alonzoGenesisDefaults
     { C.agPrices =
         Prices (fromJust $ boundRational (577 % 10_000)) (fromJust $ boundRational (721 % 10_000_000)),
       C.agMaxTxExUnits = ExUnits 14_000_000 10_000_000_000
     }
 
 emulatorConwayGenesisDefaults :: C.ConwayGenesis
-emulatorConwayGenesisDefaults = C.conwayGenesisDefaults
+emulatorConwayGenesisDefaults =
+  C.conwayGenesisDefaults
+    { C.cgUpgradePParams =
+        (C.cgUpgradePParams C.conwayGenesisDefaults)
+          { C.ucppMinFeeRefScriptCostPerByte = fromJust $ boundRational 15
+          }
+    }
+
+emulatorDijkstraGenesisDefaults :: C.DijkstraGenesis
+emulatorDijkstraGenesisDefaults = C.dijkstraGenesisDefaults
 
 paramsFromConfig :: TransitionConfig -> EmulatorParams
 paramsFromConfig tc =
@@ -198,7 +220,9 @@ paramsFromConfig tc =
             scSlotLength =
               getPOSIXTime $ nominalDiffTimeToPOSIXTime $ C.Ledger.fromNominalDiffTimeMicro $ C.sgSlotLength sg
           },
-      pEmulatorPParams = tc ^. C.tcInitialPParamsG,
+      -- The initial ledger state also injects the full cost models (e.g. PlutusV2),
+      -- which are not part of 'tcInitialPParamsG'.
+      pEmulatorPParams = alonzoInjectCostModels tc (createInitialState tc) ^. nesEsL . curPParamsEpochStateL,
       pNetworkId = C.Testnet (C.NetworkMagic $ C.sgNetworkMagic sg),
       pEpochSize = C.sgEpochLength sg,
       pConfig = tc
@@ -238,5 +262,5 @@ emulatorEraHistory params = C.EraHistory (Ouroboros.mkInterpreter $ Ouroboros.su
     one =
       Ouroboros.nonEmptyHead $
         Ouroboros.getSummary $
-          Ouroboros.neverForksSummary (pEpochSize params) (slotLength params) emulatorGenesisWindow
-    list = Ouroboros.Exactly $ K one :* K one :* K one :* K one :* K one :* K one :* K one :* Nil
+          Ouroboros.neverForksSummary (pEpochSize params) (slotLength params) emulatorGenesisWindow Ouroboros.NoPerasEnabled
+    list = Ouroboros.Exactly $ K one :* K one :* K one :* K one :* K one :* K one :* K one :* K one :* Nil

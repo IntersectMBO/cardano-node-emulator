@@ -6,9 +6,9 @@ module Ledger.CardanoPool where
 import Cardano.Api
   ( AsType (AsKesKey, AsStakePoolKey, AsVrfKey),
     HasTypeProxy,
+    Hash,
     KesKey,
     Key,
-    PoolId,
     SigningKey,
     StakePoolKey,
     VrfKey,
@@ -23,6 +23,9 @@ import Data.Text (Text)
 import GHC.Generics (Generic)
 import System.Random (StdGen, mkStdGen)
 import System.Random.Stateful (runStateGen, uniformByteStringM)
+
+-- | The identifier of a stake pool, i.e. the hash of its cold key.
+type PoolId = Hash StakePoolKey
 
 data MockPoolKeys = MockPoolKeys
   { mpkStakePoolKey :: SigningKey StakePoolKey,

@@ -2,8 +2,6 @@
 
 module Ledger.V2.Typed
   ( validatorToTypedValidator,
-    alwaysSucceedTypedValidator,
-    alwaysFailTypedValidator,
     mkTypedValidator,
     mkTypedValidatorParam,
     makeTypedScriptTxOut,
@@ -32,8 +30,6 @@ import Plutus.Script.Utils.V2
     ValidatorType,
     Versioned (Versioned),
     WrongOutTypeError (ExpectedScriptGotPubkey),
-    alwaysFailValidator,
-    alwaysSucceedValidator,
     checkDatum,
     checkValidatorAddress,
     mkForwardingMintingPolicy,
@@ -62,12 +58,6 @@ validatorToTypedValidator val =
     hsh = toValidatorHash (Versioned val lang)
     fmp = mkForwardingMintingPolicy hsh
     fmph = toMintingPolicyHash (Versioned fmp lang)
-
-alwaysSucceedTypedValidator :: TypedValidator a
-alwaysSucceedTypedValidator = validatorToTypedValidator alwaysSucceedValidator
-
-alwaysFailTypedValidator :: TypedValidator a
-alwaysFailTypedValidator = validatorToTypedValidator alwaysFailValidator
 
 mkTypedValidator ::
   CompiledCode (ValidatorType a) ->

@@ -54,6 +54,7 @@ library
     , cardano-ledger-binary
     , cardano-ledger-conway
     , cardano-ledger-core
+    , cardano-ledger-dijkstra
     , cardano-ledger-shelley
     , cardano-slotting
     , containers
@@ -63,6 +64,7 @@ library
     , ouroboros-consensus
     , plutus-ledger
     , plutus-ledger-api
+    , plutus-script-utils
     , plutus-tx
     , polysemy
     , polysemy-plugin

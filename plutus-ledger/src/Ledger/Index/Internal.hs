@@ -19,7 +19,6 @@ module Ledger.Index.Internal where
 import Cardano.Api qualified as C
 import Cardano.Binary qualified as CBOR
 import Cardano.Ledger.Alonzo.Scripts (AsIx, ExUnits, PlutusPurpose)
-import Cardano.Ledger.Alonzo.Tx (AlonzoTx (AlonzoTx))
 import Cardano.Ledger.Core (TopTx, Tx)
 import Cardano.Ledger.Shelley.API (Validated, extractTx)
 import Codec.Serialise (Serialise (..))
@@ -29,7 +28,7 @@ import Data.Map qualified as Map
 import Data.Text (Text)
 import GHC.Generics (Generic)
 import Ledger.Orphans ()
-import Ledger.Tx.CardanoAPI.Internal (CardanoTx, EmulatorEra, pattern CardanoEmulatorEraTx)
+import Ledger.Tx.CardanoAPI.Internal (CardanoTx, EmulatorEra, fromTxScriptValidity, pattern CardanoEmulatorEraTx)
 import PlutusLedgerApi.V1.Scripts qualified as Scripts
 import Prettyprinter (Pretty (..), hang, vsep, (<+>))
 import Prettyprinter.Extras (PrettyShow (..))
@@ -38,23 +37,31 @@ import Prelude hiding (lookup)
 
 -- | A transaction on the blockchain.
 -- Invalid transactions are still put on the chain to be able to collect fees.
-newtype OnChainTx = OnChainTx {getOnChainTx :: Validated (Tx TopTx EmulatorEra)}
-  deriving stock (Eq, Show, Generic)
+newtype OnChainTx = OnChainTx {getOnChainTx :: Validated (Tx TopTx (C.ShelleyLedgerEra EmulatorEra))}
+  deriving stock (Generic)
+
+instance Eq OnChainTx where
+  a == b = unOnChain a == unOnChain b
+
+instance Show OnChainTx where
+  show = show . unOnChain
 
 instance Serialise OnChainTx where
   encode = CBOR.toCBOR . extractTx . getOnChainTx -- For blockID
   decode = fail "Not allowed to use `decode` on `OnChainTx`" -- Unused
 
 eitherTx :: (CardanoTx -> r) -> (CardanoTx -> r) -> OnChainTx -> r
-eitherTx ifInvalid ifValid (extractTx . getOnChainTx -> tx@(AlonzoTx _ _ isValid _)) =
-  let ctx = CardanoEmulatorEraTx (C.ShelleyTx C.ShelleyBasedEraConway tx)
+eitherTx ifInvalid ifValid (extractTx . getOnChainTx -> tx) =
+  let cardanoTx = C.ShelleyTx C.shelleyBasedEra tx
+      ctx = CardanoEmulatorEraTx cardanoTx
+      isValid = fromTxScriptValidity . C.txScriptValidity . C.getTxBodyContent $ C.getTxBody cardanoTx
    in if isValid then ifValid ctx else ifInvalid ctx
 
 unOnChain :: OnChainTx -> CardanoTx
 unOnChain = eitherTx id id
 
 -- | The UTxOs of a blockchain indexed by their references.
-type UtxoIndex = C.UTxO C.ConwayEra
+type UtxoIndex = C.UTxO EmulatorEra
 
 -- | A reason why a transaction is invalid.
 data ValidationError
@@ -85,9 +92,9 @@ deriving via (PrettyShow ValidationPhase) instance Pretty ValidationPhase
 
 type ValidationErrorInPhase = (ValidationPhase, ValidationError)
 
-type ValidationSuccess = (RedeemerReport, Validated (Tx EmulatorEra))
+type ValidationSuccess = (RedeemerReport, Validated (Tx TopTx (C.ShelleyLedgerEra EmulatorEra)))
 
-type RedeemerReport = Map.Map (PlutusPurpose AsIx EmulatorEra) ([Text], ExUnits)
+type RedeemerReport = Map.Map (PlutusPurpose AsIx (C.ShelleyLedgerEra EmulatorEra)) ([Text], ExUnits)
 
 data ValidationResult
   = -- | A transaction failed to validate in phase 1.

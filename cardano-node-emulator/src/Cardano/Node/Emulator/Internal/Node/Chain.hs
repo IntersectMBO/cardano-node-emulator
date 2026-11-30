@@ -29,16 +29,10 @@ import Data.List ((\\))
 import Data.Maybe (mapMaybe)
 import Data.Traversable (for)
 import GHC.Generics (Generic)
-import Ledger
-  ( Block,
-    Blockchain,
-    CardanoTx,
-    OnChainTx,
-    Slot,
-    getCardanoTxId,
-    unOnChain,
-  )
+import Ledger.Blockchain (Block, Blockchain, OnChainTx, unOnChain)
 import Ledger.Index qualified as Index
+import Ledger.Slot (Slot)
+import Ledger.Tx (CardanoTx, getCardanoTxId)
 import Polysemy
   ( Effect,
     InterpreterFor,

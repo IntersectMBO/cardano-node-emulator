@@ -38,6 +38,7 @@ library:
   source-dirs: src
   dependencies:
     - plutus-ledger
+    - plutus-script-utils
     - cardano-api == 11.12.0.0
     - cardano-api:gen
     - cardano-crypto
@@ -46,6 +47,7 @@ library:
     - cardano-ledger-binary
     - cardano-ledger-conway
     - cardano-ledger-core
+    - cardano-ledger-dijkstra
     - cardano-ledger-shelley
     - cardano-slotting
     - ouroboros-consensus

@@ -35,7 +35,7 @@ library:
     - cardano-node-emulator
     - plutus-ledger
     - plutus-script-utils
-    - cardano-api == 10.18.1.0
+    - cardano-api
     - cardano-ledger-api
     - cardano-ledger-byron
     - cardano-ledger-core
@@ -43,29 +43,33 @@ library:
     - cardano-ledger-shelley
     - cardano-ledger-shelley-test
     - cardano-ledger-shelley:testlib
+    - cardano-protocol
+    - cardano-protocol:testlib
     - cardano-protocol-tpraos
+    - typed-protocols:cborg
     - cardano-protocol-tpraos:testlib
     - cardano-slotting
     - cryptonite
     - exceptions
     - io-classes
-    - iohk-monitoring
     - memory
     - network-mux
-    - ouroboros-consensus
-    - ouroboros-consensus-cardano
-    - ouroboros-consensus-diffusion
-    - ouroboros-consensus-protocol
-    - ouroboros-network
-    - ouroboros-network-api
-    - ouroboros-network-framework
-    - ouroboros-network-protocols
+    - ouroboros-consensus:ouroboros-consensus
+    - ouroboros-consensus:cardano
+    - ouroboros-consensus:diffusion
+    - ouroboros-consensus:protocol
+    - ouroboros-network:ouroboros-network
+    - ouroboros-network:api
+    - ouroboros-network:framework
+    - ouroboros-network:protocols
+    - cardano-diffusion:cardano-diffusion
+    - cardano-diffusion:api
     - polysemy
     - polysemy-plugin
     - serialise
     - strict-sop-core
     - typed-protocols
-    - typed-protocols-stateful
+    - typed-protocols:stateful
     - aeson >=2
     - async
     - base >=4.9 && <5
@@ -90,7 +94,6 @@ executables:
     source-dirs: app
     dependencies:
       - cardano-node-socket-emulator
-      - iohk-monitoring
       - polysemy
       - polysemy-plugin
       - base >=4.9 && <5

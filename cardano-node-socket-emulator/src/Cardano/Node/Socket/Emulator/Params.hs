@@ -11,13 +11,14 @@ import Data.ByteString.Lazy qualified as BSL
 type ShelleyConfigUpdater = ShelleyGenesis -> ShelleyGenesis
 
 fromNodeServerConfig :: ShelleyConfigUpdater -> NodeServerConfig -> IO EmulatorParams
-fromNodeServerConfig updateShelley NodeServerConfig {nscShelleyGenesisPath, nscAlonzoGenesisPath, nscConwayGenesisPath} = do
+fromNodeServerConfig updateShelley NodeServerConfig {nscShelleyGenesisPath, nscAlonzoGenesisPath, nscConwayGenesisPath, nscDijkstraGenesisPath} = do
   shelleyConfig <- readConfig emulatorShelleyGenesisDefaults nscShelleyGenesisPath
   alonzoConfig <- readConfig emulatorAlonzoGenesisDefaults nscAlonzoGenesisPath
   conwayConfig <- readConfig emulatorConwayGenesisDefaults nscConwayGenesisPath
+  dijkstraConfig <- readConfig emulatorDijkstraGenesisDefaults nscDijkstraGenesisPath
   pure $
     paramsFromConfig $
-      mkLatestTransitionConfig (updateShelley shelleyConfig) alonzoConfig conwayConfig
+      mkLatestTransitionConfig (updateShelley shelleyConfig) alonzoConfig conwayConfig dijkstraConfig
 
 readConfig :: (FromJSON a) => a -> Maybe FilePath -> IO a
 readConfig a = maybe (pure a) readPP

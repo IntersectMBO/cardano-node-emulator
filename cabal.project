@@ -18,6 +18,7 @@ index-state:
 packages: plutus-ledger
           plutus-script-utils
           cardano-node-emulator
+          cardano-node-socket-emulator
 
 -- We never, ever, want this.
 write-ghc-environment-files: never

@@ -21,7 +21,12 @@ module Cardano.Node.Socket.Emulator.Server
 where
 
 import Cardano.Api qualified as C
-import Cardano.BM.Data.Trace (Trace)
+import Cardano.Network.NodeToClient
+  ( NodeToClientProtocols (..),
+    nodeToClientHandshakeCodec,
+    nodeToClientVersionDataCodec,
+    versionedNodeToClientProtocols,
+  )
 import Cardano.Node.Emulator.API qualified as E
 import Cardano.Node.Emulator.Internal.API qualified as E
 import Cardano.Node.Emulator.Internal.Node.Chain qualified as Chain
@@ -84,7 +89,10 @@ import Data.List (intersect)
 import Data.Maybe (listToMaybe)
 import Data.SOP.Strict (NS (S, Z))
 import Data.Void (Void)
-import Ledger (Block, CardanoTx (..), Slot (..))
+import Ledger.Blockchain (Block)
+import Ledger.Slot (Slot (..))
+import Ledger.Tx (CardanoTx (..))
+import Network.Mux qualified as Mx
 import Network.Mux.Types (Mode (ResponderMode))
 import Ouroboros.Consensus.Cardano.Block (CardanoBlock)
 import Ouroboros.Consensus.Cardano.Block qualified as Consensus
@@ -96,14 +104,9 @@ import Ouroboros.Consensus.Shelley.Ledger qualified as Shelley
 import Ouroboros.Consensus.TypeFamilyWrappers (WrapApplyTxErr (WrapApplyTxErr))
 import Ouroboros.Network.Block (Point (..), pointSlot)
 import Ouroboros.Network.Block qualified as O
+import Ouroboros.Network.ConnectionManager.Types (DataFlow (..))
 import Ouroboros.Network.IOManager
 import Ouroboros.Network.Mux
-import Ouroboros.Network.NodeToClient
-  ( NodeToClientProtocols (..),
-    nodeToClientCodecCBORTerm,
-    nullErrorPolicies,
-    versionedNodeToClientProtocols,
-  )
 import Ouroboros.Network.Point qualified as OP (Block (..))
 import Ouroboros.Network.Protocol.ChainSync.Server
   ( ChainSyncServer (..),
@@ -112,6 +115,7 @@ import Ouroboros.Network.Protocol.ChainSync.Server
     ServerStNext (..),
   )
 import Ouroboros.Network.Protocol.ChainSync.Server qualified as ChainSync
+import Ouroboros.Network.Protocol.Handshake (HandshakeArguments (..))
 import Ouroboros.Network.Protocol.Handshake.Codec
 import Ouroboros.Network.Protocol.Handshake.Version
 import Ouroboros.Network.Protocol.LocalStateQuery.Server qualified as Query
@@ -119,8 +123,10 @@ import Ouroboros.Network.Protocol.LocalStateQuery.Server qualified as StateQuery
 import Ouroboros.Network.Protocol.LocalStateQuery.Type qualified as LSQ (State (StateIdle))
 import Ouroboros.Network.Protocol.LocalTxSubmission.Server qualified as TxSubmission
 import Ouroboros.Network.Protocol.LocalTxSubmission.Type qualified as TxSubmission
+import Ouroboros.Network.Server.Simple qualified as Server.Simple
 import Ouroboros.Network.Snocket
 import Ouroboros.Network.Socket
+import Plutus.Monitoring.Util (Trace)
 import Plutus.Monitoring.Util qualified as LM
 import Polysemy (Embed, Members, Sem, insertAt)
 import Polysemy.Error (Error)
@@ -158,7 +164,7 @@ data ServerCommand
   | -- Set the slot number
     ModifySlot (Slot -> Slot)
   | -- Append a transaction to the transaction pool.
-    AddTx (C.Tx C.ConwayEra)
+    AddTx (C.Tx C.DijkstraEra)
 
 instance Show ServerCommand where
   show = \case
@@ -194,7 +200,7 @@ modifySlot f ServerHandler {shCommandChannel} = do
         SlotChanged slot -> pure slot
         _ -> retry
 
-addTx :: (MonadIO m) => ServerHandler -> C.Tx C.ConwayEra -> m ()
+addTx :: (MonadIO m) => ServerHandler -> C.Tx C.DijkstraEra -> m ()
 addTx ServerHandler {shCommandChannel} tx = do
   liftIO $ atomically $ writeTQueue (ccCommand shCommandChannel) $ AddTx tx
 
@@ -494,29 +500,31 @@ protocolLoop ::
   FilePath ->
   MVar AppState ->
   m Void
-protocolLoop socketPath internalState = liftIO $ withIOManager $ \iocp -> do
-  networkState <- newNetworkMutableState
-  _ <- async $ cleanNetworkMutableState networkState
-  withServerNode
+protocolLoop socketPath internalState = liftIO $ withIOManager $ \iocp ->
+  Server.Simple.with
     (localSnocket iocp)
+    nullTracer
+    Mx.nullTracers
     makeLocalBearer
-    (\_ _ -> pure ())
-    nullNetworkServerTracers
-    networkState
-    (AcceptedConnectionsLimit maxBound maxBound 0)
+    mempty
     (localAddressFromPath socketPath)
-    nodeToClientHandshakeCodec
-    noTimeLimitsHandshake
-    (cborTermVersionDataCodec nodeToClientCodecCBORTerm)
-    (HandshakeCallbacks acceptableVersion queryVersion)
+    HandshakeArguments
+      { haHandshakeTracer = nullTracer,
+        haBearerTracer = nullTracer,
+        haHandshakeCodec = nodeToClientHandshakeCodec,
+        haVersionDataCodec = nodeToClientVersionDataCodec,
+        haAcceptVersion = acceptableVersion,
+        haQueryVersion = queryVersion,
+        haTimeLimits = noTimeLimitsHandshake
+      }
     ( SomeResponderApplication
         <$> versionedNodeToClientProtocols
           nodeToClientVersion
           nodeToClientVersionData
           (nodeToClientProtocols internalState)
     )
-    nullErrorPolicies
-    $ \_ serverAsync -> wait serverAsync
+    (const Unidirectional)
+    (\_ serverAsync -> wait serverAsync)
 
 nodeToClientProtocols ::
   MVar AppState ->
@@ -637,6 +645,9 @@ fromConsensusGenTx = \case
   Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (S (S (S (S (Z tx')))))))) ->
     let Shelley.ShelleyTx _txid shelleyEraTx = tx'
      in C.TxInMode C.ShelleyBasedEraConway (C.ShelleyTx C.ShelleyBasedEraConway shelleyEraTx)
+  Consensus.HardForkGenTx (Consensus.OneEraGenTx (S (S (S (S (S (S (S (Z tx'))))))))) ->
+    let Shelley.ShelleyTx _txid shelleyEraTx = tx'
+     in C.TxInMode C.ShelleyBasedEraDijkstra (C.ShelleyTx C.ShelleyBasedEraDijkstra shelleyEraTx)
 
 submitTx ::
   (block ~ CardanoBlock StandardCrypto) =>
@@ -644,7 +655,7 @@ submitTx ::
   Shelley.GenTx block ->
   IO (TxSubmission.SubmitResult (ApplyTxErr block))
 submitTx state tx = case fromConsensusGenTx tx of
-  C.TxInMode C.ShelleyBasedEraConway shelleyTx -> do
+  C.TxInMode C.ShelleyBasedEraDijkstra shelleyTx -> do
     AppState
       (SocketEmulatorState (E.EmulatorState chainState _ _) _ _)
       _
@@ -655,7 +666,7 @@ submitTx state tx = case fromConsensusGenTx tx of
         pure $
           TxSubmission.SubmitFail
             ( Consensus.HardForkApplyTxErrFromEra
-                (Consensus.OneEraApplyTxErr (S (S (S (S (S (S (Z (WrapApplyTxErr err)))))))))
+                (Consensus.OneEraApplyTxErr (S (S (S (S (S (S (S (Z (WrapApplyTxErr err))))))))))
             )
       Right (ls', _) -> do
         let ctx = CardanoEmulatorEraTx shelleyTx

@@ -43,7 +43,9 @@ library
     , async
     , base >=4.9 && <5
     , bytestring
-    , cardano-api ==10.18.1.0
+    , cardano-api
+    , cardano-diffusion
+    , cardano-diffusion:api
     , cardano-ledger-api
     , cardano-ledger-byron
     , cardano-ledger-core
@@ -52,8 +54,10 @@ library
     , cardano-ledger-shelley-test
     , cardano-ledger-shelley:testlib
     , cardano-node-emulator
+    , cardano-protocol
     , cardano-protocol-tpraos
     , cardano-protocol-tpraos:testlib
+    , cardano-protocol:testlib
     , cardano-slotting
     , containers
     , contra-tracer
@@ -61,18 +65,17 @@ library
     , data-default
     , exceptions
     , io-classes
-    , iohk-monitoring
     , lens
     , memory
     , network-mux
     , ouroboros-consensus
-    , ouroboros-consensus-cardano
-    , ouroboros-consensus-diffusion
-    , ouroboros-consensus-protocol
+    , ouroboros-consensus:cardano
+    , ouroboros-consensus:diffusion
+    , ouroboros-consensus:protocol
     , ouroboros-network
-    , ouroboros-network-api
-    , ouroboros-network-framework
-    , ouroboros-network-protocols
+    , ouroboros-network:api
+    , ouroboros-network:framework
+    , ouroboros-network:protocols
     , plutus-ledger
     , plutus-script-utils
     , polysemy
@@ -86,7 +89,8 @@ library
     , time
     , time-units
     , typed-protocols
-    , typed-protocols-stateful
+    , typed-protocols:cborg
+    , typed-protocols:stateful
   default-language: Haskell2010
   if impl(ghc <9.6) || (impl(ghc >=9.7) && impl(ghc <9.12)) || impl(ghc >=9.13)
     buildable: False
@@ -118,7 +122,6 @@ executable cardano-node-socket-emulator
       base >=4.9 && <5
     , cardano-node-socket-emulator
     , data-default
-    , iohk-monitoring
     , polysemy
     , polysemy-plugin
     , prettyprinter

@@ -19,16 +19,15 @@ module Ledger.Index.Internal where
 import Cardano.Api qualified as C
 import Cardano.Binary qualified as CBOR
 import Cardano.Ledger.Alonzo.Scripts (AsIx, ExUnits, PlutusPurpose)
-import Cardano.Ledger.Core (TopTx, Tx)
-import Cardano.Ledger.Shelley.API (Validated, extractTx)
+import Cardano.Ledger.Alonzo.Tx (IsPhase2Valid (Phase2Valid), isPhase2ValidTxL)
 import Codec.Serialise (Serialise (..))
-import Control.Lens (makePrisms)
+import Control.Lens (makePrisms, (^.))
 import Data.Aeson (FromJSON (..), ToJSON (..))
 import Data.Map qualified as Map
 import Data.Text (Text)
 import GHC.Generics (Generic)
 import Ledger.Orphans ()
-import Ledger.Tx.CardanoAPI.Internal (CardanoTx, EmulatorEra, fromTxScriptValidity, pattern CardanoEmulatorEraTx)
+import Ledger.Tx.CardanoAPI.Internal (CardanoTx, EmulatorEra, EmulatorLedgerTx, pattern CardanoEmulatorEraTx)
 import PlutusLedgerApi.V1.Scripts qualified as Scripts
 import Prettyprinter (Pretty (..), hang, vsep, (<+>))
 import Prettyprinter.Extras (PrettyShow (..))
@@ -37,7 +36,7 @@ import Prelude hiding (lookup)
 
 -- | A transaction on the blockchain.
 -- Invalid transactions are still put on the chain to be able to collect fees.
-newtype OnChainTx = OnChainTx {getOnChainTx :: Validated (Tx TopTx (C.ShelleyLedgerEra EmulatorEra))}
+newtype OnChainTx = OnChainTx {getOnChainTx :: EmulatorLedgerTx}
   deriving stock (Generic)
 
 instance Eq OnChainTx where
@@ -47,14 +46,14 @@ instance Show OnChainTx where
   show = show . unOnChain
 
 instance Serialise OnChainTx where
-  encode = CBOR.toCBOR . extractTx . getOnChainTx -- For blockID
+  encode = CBOR.toCBOR . getOnChainTx -- For blockID
   decode = fail "Not allowed to use `decode` on `OnChainTx`" -- Unused
 
 eitherTx :: (CardanoTx -> r) -> (CardanoTx -> r) -> OnChainTx -> r
-eitherTx ifInvalid ifValid (extractTx . getOnChainTx -> tx) =
+eitherTx ifInvalid ifValid (getOnChainTx -> tx) =
   let cardanoTx = C.ShelleyTx C.shelleyBasedEra tx
       ctx = CardanoEmulatorEraTx cardanoTx
-      isValid = fromTxScriptValidity . C.txScriptValidity . C.getTxBodyContent $ C.getTxBody cardanoTx
+      isValid = tx ^. isPhase2ValidTxL == Phase2Valid
    in if isValid then ifValid ctx else ifInvalid ctx
 
 unOnChain :: OnChainTx -> CardanoTx
@@ -92,7 +91,7 @@ deriving via (PrettyShow ValidationPhase) instance Pretty ValidationPhase
 
 type ValidationErrorInPhase = (ValidationPhase, ValidationError)
 
-type ValidationSuccess = (RedeemerReport, Validated (Tx TopTx (C.ShelleyLedgerEra EmulatorEra)))
+type ValidationSuccess = (RedeemerReport, EmulatorLedgerTx)
 
 type RedeemerReport = Map.Map (PlutusPurpose AsIx (C.ShelleyLedgerEra EmulatorEra)) ([Text], ExUnits)
 

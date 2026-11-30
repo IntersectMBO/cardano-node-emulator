@@ -48,6 +48,7 @@ import Cardano.Ledger.Alonzo.Transition (alonzoInjectCostModels)
 import Cardano.Ledger.Api.PParams qualified as C
 import Cardano.Ledger.Api.Transition qualified as C
 import Cardano.Ledger.BaseTypes (ProtVer (ProtVer), boundRational, unNonZero)
+import Cardano.Ledger.Coin (CoinPerByte (CoinPerByte), compactCoinOrError)
 import Cardano.Ledger.Conway.PParams qualified as C
 import Cardano.Ledger.Core (eraProtVerLow)
 import Cardano.Ledger.Dijkstra (DijkstraEra)
@@ -177,8 +178,8 @@ emulatorShelleyGenesisDefaults =
       C.sgProtocolParams =
         C.sgProtocolParams C.shelleyGenesisDefaults
           & C.ppProtocolVersionL .~ emulatorProtocolVersion
-          & C.ppMinFeeBL .~ Coin 155_381
-          & C.ppMinFeeAL .~ Coin 44
+          & C.ppTxFeeFixedL .~ Coin 155_381
+          & C.ppTxFeePerByteL .~ CoinPerByte (compactCoinOrError (Coin 44))
           & C.ppKeyDepositL .~ Coin 2_000_000
           & C.ppPoolDepositL .~ Coin 500_000_000
           & C.ppMinPoolCostL .~ Coin 170_000_000

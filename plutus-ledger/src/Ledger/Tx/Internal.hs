@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE DerivingVia #-}
@@ -7,7 +8,6 @@
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE OverloadedLists #-}
 {-# LANGUAGE TypeApplications #-}
 
 module Ledger.Tx.Internal
@@ -18,12 +18,14 @@ module Ledger.Tx.Internal
   )
 where
 
-import Cardano.Api (TxBodyContent (txValidityLowerBound))
 import Cardano.Api qualified as C
 import Cardano.Api.Experimental qualified as Exp
+import Cardano.Api.Experimental.Tx qualified as Exp
 import Cardano.Ledger.Alonzo.Genesis ()
 import Cardano.Ledger.Binary qualified as Binary
 import Cardano.Ledger.Core qualified as Ledger
+import Cardano.Ledger.Credential (Credential)
+import Cardano.Ledger.Keys (KeyRole (..))
 import Codec.Serialise (Serialise, decode, encode)
 import Control.Lens qualified as L
 import Data.Aeson (FromJSON, ToJSON)
@@ -33,7 +35,7 @@ import GHC.Generics (Generic)
 import Ledger.Address (cardanoPubKeyHash)
 import Ledger.Common (LedgerAddress)
 import Ledger.Data.CardanoAPI (datumHash)
-import Ledger.Tx.CardanoAPI.Internal (EmulatorEra)
+import Ledger.Tx.CardanoAPI.Internal (EmulatorEra, EmulatorLedgerEra)
 import Ledger.Tx.Orphans ()
 import Ledger.V2.Orphans ()
 import Plutus.Script.Utils.Scripts
@@ -67,7 +69,7 @@ outValue' =
 -- | Stake withdrawal, if applicable the script should be included in txScripts.
 data Withdrawal = Withdrawal
   { -- | staking credential
-    withdrawalCredential :: C.StakeCredential,
+    withdrawalCredential :: Credential Staking,
     -- | amount of withdrawal in Lovelace, must withdraw all eligible amount
     withdrawalAmount :: Integer,
     -- | redeemer for script credential
@@ -193,29 +195,5 @@ lookupMintingPolicy txScripts = (fmap . fmap) MintingPolicy . lookupScript txScr
 lookupStakeValidator :: ScriptsMap -> StakeValidatorHash -> Maybe (Versioned StakeValidator)
 lookupStakeValidator txScripts = (fmap . fmap) StakeValidator . lookupScript txScripts . toScriptHash
 
-emptyTxBodyContent :: C.TxBodyContent C.BuildTx EmulatorEra
-emptyTxBodyContent =
-  C.TxBodyContent
-    { txIns = [],
-      txInsCollateral = C.TxInsCollateralNone,
-      txMintValue = C.TxMintNone,
-      txFee = C.TxFeeExplicit C.shelleyBasedEra 0,
-      txOuts = [],
-      txProtocolParams = C.BuildTxWith Nothing,
-      txInsReference = C.TxInsReferenceNone,
-      txTotalCollateral = C.TxTotalCollateralNone,
-      txReturnCollateral = C.TxReturnCollateralNone,
-      txValidityLowerBound = C.TxValidityNoLowerBound,
-      txValidityUpperBound = C.TxValidityUpperBound C.shelleyBasedEra Nothing,
-      txScriptValidity = C.TxScriptValidityNone,
-      txExtraKeyWits = C.TxExtraKeyWitnessesNone,
-      txMetadata = C.TxMetadataNone,
-      txAuxScripts = C.TxAuxScriptsNone,
-      txWithdrawals = C.TxWithdrawalsNone,
-      txCertificates = C.TxCertificatesNone,
-      txUpdateProposal = C.TxUpdateProposalNone,
-      txProposalProcedures = Nothing,
-      txVotingProcedures = Nothing,
-      txCurrentTreasuryValue = Nothing,
-      txTreasuryDonation = Nothing
-    }
+emptyTxBodyContent :: Exp.TxBodyContent EmulatorLedgerEra
+emptyTxBodyContent = Exp.defaultTxBodyContent

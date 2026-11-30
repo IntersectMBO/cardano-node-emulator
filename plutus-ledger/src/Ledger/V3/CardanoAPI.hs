@@ -17,6 +17,9 @@ module Ledger.V3.CardanoAPI
 where
 
 import Cardano.Api qualified as C
+import Cardano.Ledger.Core qualified as Ledger
+import Control.Lens ((^.))
+import Data.Foldable (toList)
 import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Tuple (swap)
@@ -75,12 +78,12 @@ toCardanoTxOut networkId (V2Tx.TxOut addr value datum _) =
     <*> pure C.ReferenceScriptNone
 
 txOutRefs :: CardanoTx -> [(V2Tx.TxOut, Tx.TxOutRef)]
-txOutRefs (CardanoTx tx _) =
+txOutRefs (CardanoEmulatorEraTx tx) =
   mkOut <$> zip [0 ..] plutusTxOuts
   where
-    body = C.getTxBody tx
-    mkOut (i, o) = (o, Tx.TxOutRef (fromCardanoTxId $ C.getTxId body) i)
-    plutusTxOuts = fromCardanoTxTxOut <$> C.txOuts (C.getTxBodyContent body)
+    ledgerTx = getLedgerTx tx
+    mkOut (i, o) = (o, Tx.TxOutRef (fromCardanoTxId . C.fromShelleyTxId $ Ledger.txIdTx ledgerTx) i)
+    plutusTxOuts = fromCardanoTxTxOut . C.fromShelleyTxOut C.shelleyBasedEra <$> toList (ledgerTx ^. Ledger.bodyTxL . Ledger.outputsTxBodyL)
 
 unspentOutputsTx :: CardanoTx -> Map Tx.TxOutRef V2Tx.TxOut
 unspentOutputsTx tx = Map.fromList $ swap <$> txOutRefs tx

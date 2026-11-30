@@ -76,7 +76,7 @@ library
       ImportQualifiedPost
       MultiParamTypeClasses
       ScopedTypeVariables
-  ghc-options: -Wall -Wno-deprecations -Wnoncanonical-monad-instances -Wno-unused-packages -Wincomplete-uni-patterns -Wincomplete-record-updates -Wredundant-constraints -Widentities -fobject-code -fno-ignore-interface-pragmas -fno-omit-interface-pragmas -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors -fprint-potential-instances
+  ghc-options: -Wall -Wnoncanonical-monad-instances -Wno-unused-packages -Wincomplete-uni-patterns -Wincomplete-record-updates -Wredundant-constraints -Widentities -fobject-code -fno-ignore-interface-pragmas -fno-omit-interface-pragmas -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors -fprint-potential-instances
   build-depends:
       aeson
     , base >=4.9 && <5
@@ -86,12 +86,15 @@ library
     , cardano-binary
     , cardano-crypto
     , cardano-crypto-class
+    , cardano-ledger-allegra
     , cardano-ledger-alonzo
+    , cardano-ledger-babbage
     , cardano-ledger-binary
     , cardano-ledger-byron
     , cardano-ledger-conway
     , cardano-ledger-core
     , cardano-ledger-dijkstra
+    , cardano-ledger-mary
     , cardano-ledger-shelley
     , cborg
     , containers
@@ -138,7 +141,7 @@ test-suite plutus-ledger-test
       MultiParamTypeClasses
       ScopedTypeVariables
       ImportQualifiedPost
-  ghc-options: -Wall -Wno-deprecations -Wnoncanonical-monad-instances -Wno-unused-packages -Wincomplete-uni-patterns -Wincomplete-record-updates -Wredundant-constraints -Widentities -fobject-code -fno-ignore-interface-pragmas -fno-omit-interface-pragmas -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors
+  ghc-options: -Wall -Wnoncanonical-monad-instances -Wno-unused-packages -Wincomplete-uni-patterns -Wincomplete-record-updates -Wredundant-constraints -Widentities -fobject-code -fno-ignore-interface-pragmas -fno-omit-interface-pragmas -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors
   build-depends:
       aeson
     , base >=4.9 && <5

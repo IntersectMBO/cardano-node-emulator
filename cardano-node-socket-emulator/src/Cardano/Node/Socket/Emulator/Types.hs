@@ -22,7 +22,7 @@ import Cardano.Api (Value)
 import Cardano.Chain.Slotting (EpochSlots (..))
 import Cardano.Ledger.Block qualified as CL
 import Cardano.Ledger.Core qualified as CL
-import Cardano.Ledger.Shelley.API (Nonce (NeutralNonce), extractTx, unsafeMakeValidated)
+import Cardano.Ledger.Shelley.API (Nonce (NeutralNonce))
 import Cardano.Network.NodeToClient
   ( LocalAddress,
     NodeToClientVersion (..),
@@ -387,7 +387,7 @@ toCardanoBlock (Ouroboros.Tip curSlotNo _ curBlockNo) block = do
       kesPeriod = 1
       keyRegKesPeriod = 1
       ocert = mkOCert allPoolKeys 1 (KESPeriod kesPeriod)
-      txs = extractTx . getOnChainTx <$> block
+      txs = getOnChainTx <$> block
       CL.Block hdr1 bdy =
         mkBlock
           prevHash
@@ -418,5 +418,5 @@ toCardanoBlock (Ouroboros.Tip curSlotNo _ curBlockNo) block = do
   pure $ OC.BlockDijkstra $ Shelley.mkShelleyBlock $ CL.Block (translateHeader hdr1) bdy
 
 fromCardanoBlock :: CardanoBlock StandardCrypto -> Block
-fromCardanoBlock (OC.BlockDijkstra (Shelley.ShelleyBlock (CL.Block _ bdy) _)) = map (OnChainTx . unsafeMakeValidated) . toList $ bdy ^. CL.txSeqBlockBodyL
+fromCardanoBlock (OC.BlockDijkstra (Shelley.ShelleyBlock (CL.Block _ bdy) _)) = map OnChainTx . toList $ bdy ^. CL.txSeqBlockBodyL
 fromCardanoBlock _ = []

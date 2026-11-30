@@ -8,7 +8,7 @@ module Cardano.Node.Emulator.Internal.Node.Validation
   ( EmulatedLedgerState (..),
     initialState,
     hasValidationErrors,
-    createTransactionBody,
+    createTransaction,
     validateCardanoTx,
     getTxExUnitsWithLogs,
     unsafeMakeValid,
@@ -30,6 +30,8 @@ module Cardano.Node.Emulator.Internal.Node.Validation
 where
 
 import Cardano.Api qualified as C.Api
+import Cardano.Api.Experimental.Tx qualified as Exp
+import Cardano.Ledger.Alonzo.Core qualified as Ledger
 import Cardano.Ledger.Alonzo.Plutus.Evaluate qualified as Alonzo
 import Cardano.Ledger.Alonzo.Rules qualified as Alonzo
 import Cardano.Ledger.Alonzo.Tx qualified as Alonzo
@@ -37,10 +39,10 @@ import Cardano.Ledger.Coin qualified as Cardano
 import Cardano.Ledger.Compactible qualified as Compactible
 import Cardano.Ledger.Conway.Governance qualified as Conway
 import Cardano.Ledger.Conway.State qualified as Conway
-import Cardano.Ledger.Core qualified as Ledger
 import Cardano.Ledger.Credential qualified as Cardano
 import Cardano.Ledger.Dijkstra (ApplyTxError (DijkstraApplyTxError))
 import Cardano.Ledger.Dijkstra.Rules (DijkstraLedgerPredFailure (DijkstraUtxowFailure), DijkstraMempoolPredFailure (LedgerFailure))
+import Cardano.Ledger.Keys (KeyRole (Staking))
 import Cardano.Ledger.Plutus.Evaluate qualified as Ledger
 import Cardano.Ledger.Shelley.API qualified as Shelley
 import Cardano.Ledger.Shelley.LedgerState qualified as Shelley
@@ -52,12 +54,12 @@ import Cardano.Node.Emulator.Internal.Node.Params
     EmulatorParams (pConfig),
     emulatorGlobals,
     emulatorPParams,
-    ledgerProtocolParameters,
   )
 import Control.Lens (Lens', makeLensesFor, over, view, (&), (.~), (^.))
 import Data.Bifunctor (bimap, first)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map qualified as Map
+import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Ledger.Blockchain qualified as P.Ledger
 import Ledger.Index qualified as P.Ledger
@@ -118,7 +120,7 @@ makeLensesFor
 accountsL' :: Lens' EmulatedLedgerState (Ledger.Accounts EmulatorEra)
 accountsL' = elsLedgerStateL . Shelley.lsCertStateL . Shelley.certDStateL . Ledger.accountsL
 
-registerStakeCredential :: Cardano.StakeCredential -> Cardano.Coin -> Cardano.Coin -> EmulatedLedgerState -> EmulatedLedgerState
+registerStakeCredential :: Cardano.Credential Staking -> Cardano.Coin -> Cardano.Coin -> EmulatedLedgerState -> EmulatedLedgerState
 registerStakeCredential sCred reward deposit =
   over accountsL' $
     Ledger.adjustAccountState (Ledger.balanceAccountStateL .~ Cardano.compactCoinOrError reward) sCred
@@ -126,17 +128,17 @@ registerStakeCredential sCred reward deposit =
 
 -- | Sets the rewards for an existing stake credential, overriding the old one,
 -- and doing nothing if no such stake credential is found.
-setReward :: Cardano.StakeCredential -> Cardano.Coin -> EmulatedLedgerState -> EmulatedLedgerState
+setReward :: Cardano.Credential Staking -> Cardano.Coin -> EmulatedLedgerState -> EmulatedLedgerState
 setReward sCred reward =
   over accountsL' $
     Ledger.adjustAccountState (Ledger.balanceAccountStateL .~ Cardano.compactCoinOrError reward) sCred
 
 -- | Gets the deposit for a stake credential
-getDeposit :: Cardano.StakeCredential -> EmulatedLedgerState -> Maybe Cardano.Coin
+getDeposit :: Cardano.Credential Staking -> EmulatedLedgerState -> Maybe Cardano.Coin
 getDeposit sCred = Ledger.lookupAccountDeposit sCred . view accountsL'
 
 -- | Gets the reward for a stake credential
-getReward :: Cardano.StakeCredential -> EmulatedLedgerState -> Maybe Cardano.Coin
+getReward :: Cardano.Credential Staking -> EmulatedLedgerState -> Maybe Cardano.Coin
 getReward sCred =
   fmap (Compactible.fromCompact . view Ledger.balanceAccountStateL)
     . Ledger.lookupAccountState sCred
@@ -144,7 +146,7 @@ getReward sCred =
 
 -- | Sets the deposit for an existing stake credential, overriding the old one,
 -- and doing nothing if no such stake credential is found.
-setDeposit :: Cardano.StakeCredential -> Cardano.Coin -> EmulatedLedgerState -> EmulatedLedgerState
+setDeposit :: Cardano.Credential Staking -> Cardano.Coin -> EmulatedLedgerState -> EmulatedLedgerState
 setDeposit sCred deposit =
   over accountsL' $
     Ledger.adjustAccountState (Ledger.depositAccountStateL .~ Cardano.compactCoinOrError deposit) sCred
@@ -172,7 +174,7 @@ elsConstitutionScriptL =
     . Shelley.lsUTxOStateL
     . Shelley.utxosGovStateL
     . Conway.constitutionGovStateL
-    . Conway.constitutionScriptL
+    . Conway.constitutionGuardrailsScriptHashL
 
 -- | Initial ledger state for a distribution
 initialState :: EmulatorParams -> EmulatedLedgerState
@@ -200,9 +202,9 @@ applyTx ::
   EmulatorParams ->
   EmulatedLedgerState ->
   Ledger.Tx Ledger.TopTx EmulatorEra ->
-  Either (Shelley.ApplyTxError EmulatorEra) (EmulatedLedgerState, Shelley.Validated (Ledger.Tx Ledger.TopTx EmulatorEra))
+  Either (Shelley.ApplyTxError EmulatorEra) (EmulatedLedgerState, Shelley.ValidatedTx EmulatorEra)
 applyTx params (EmulatedLedgerState ledgerEnv ledgerState) tx =
-  first (EmulatedLedgerState ledgerEnv) <$> Shelley.applyTx (emulatorGlobals params) ledgerEnv ledgerState tx
+  first (EmulatedLedgerState ledgerEnv) <$> Shelley.applyTxWithFullValidation (emulatorGlobals params) ledgerEnv ledgerState tx
 
 hasValidationErrors ::
   EmulatorParams ->
@@ -218,7 +220,7 @@ hasValidationErrors params ls tx =
     -- We need to catch phase 2 failures, though, which is why we call
     -- 'getTxExUnitsWithLogs' which is going to throw all phase 2 failures,
     -- except for those revolving around execution units.
-    Right (ls', P.Ledger.OnChainTx -> vtx) -> case getTxExUnitsWithLogs params (ls ^. elsUtxoL) tx of
+    Right (ls', P.Ledger.OnChainTx . Shelley.extractValidatedTx -> vtx) -> case getTxExUnitsWithLogs params (ls ^. elsUtxoL) tx of
       -- This case is unreachable because Phase 1 failures are already caught by
       -- 'validateAndApplyTx'
       Left (P.Ledger.Phase1, err) -> (ls', P.Ledger.FailPhase1 (P.Ledger.CardanoEmulatorEraTx tx) err)
@@ -228,7 +230,7 @@ hasValidationErrors params ls tx =
       -- To handle the execution units failures, we inspect the validated
       -- transaction and check if we get a @IsValid False@.
       Right _
-        | Alonzo.IsValid False <- Shelley.extractTx (P.Ledger.getOnChainTx vtx) ^. Alonzo.isValidTxL ->
+        | Alonzo.Phase2Invalid <- P.Ledger.getOnChainTx vtx ^. Alonzo.isPhase2ValidTxL ->
             ( ls',
               P.Ledger.FailPhase2
                 vtx
@@ -243,7 +245,7 @@ validateAndApplyTx ::
   C.Api.Tx C.Api.DijkstraEra ->
   Either
     (Shelley.ApplyTxError EmulatorEra)
-    (EmulatedLedgerState, Shelley.Validated (Ledger.Tx Ledger.TopTx EmulatorEra))
+    (EmulatedLedgerState, Shelley.ValidatedTx EmulatorEra)
 validateAndApplyTx params ledgerState (C.Api.ShelleyTx _ tx) =
   constructValidated
     (emulatorGlobals params)
@@ -283,18 +285,16 @@ constructValidated (Shelley.Globals {..}) (Shelley.UtxoEnv _ pp _) st tx =
         . Alonzo.CollectErrors
     )
     ( \sLst ->
-        tx & Alonzo.isValidTxL .~ Alonzo.IsValid (lift $ Alonzo.evalPlutusScripts sLst)
+        tx & Alonzo.isPhase2ValidTxL .~ (lift $ Alonzo.evalPlutusScripts sLst)
     )
     (Alonzo.collectPlutusScriptsWithContext epochInfo systemStart pp tx (Shelley.utxosUtxo st))
   where
-    lift (Ledger.Passes _) = True
-    lift (Ledger.Fails _ _) = False
+    lift (Ledger.Passes _) = Alonzo.Phase2Valid
+    lift (Ledger.Fails _ _) = Alonzo.Phase2Invalid
 
 unsafeMakeValid :: P.Ledger.CardanoTx -> P.Ledger.OnChainTx
-unsafeMakeValid (P.Ledger.CardanoEmulatorEraTx (C.Api.Tx txBody _)) =
-  let C.Api.ShelleyTxBody _ txBody' _ _ _ _ = txBody
-      vtx :: Ledger.Tx Ledger.TopTx EmulatorEra = Ledger.mkBasicTx txBody' & Alonzo.isValidTxL .~ Alonzo.IsValid True
-   in P.Ledger.OnChainTx $ Shelley.unsafeMakeValidated vtx
+unsafeMakeValid (P.Ledger.CardanoEmulatorEraTx tx) =
+  P.Ledger.OnChainTx $ P.Ledger.getLedgerTx tx & Alonzo.isPhase2ValidTxL .~ Alonzo.Phase2Valid
 
 validateCardanoTx ::
   EmulatorParams ->
@@ -302,7 +302,7 @@ validateCardanoTx ::
   P.Ledger.CardanoTx ->
   (EmulatedLedgerState, P.Ledger.ValidationResult)
 validateCardanoTx params ls ctx@(P.Ledger.CardanoEmulatorEraTx tx) =
-  if map fst (C.Api.txIns $ C.Api.getTxBodyContent $ C.Api.getTxBody tx) == [P.Ledger.genesisTxIn]
+  if P.Ledger.getLedgerTx tx ^. Ledger.bodyTxL . Ledger.inputsTxBodyL == Set.singleton (C.Api.toShelleyTxIn P.Ledger.genesisTxIn)
     then (ls, P.Ledger.Success (unsafeMakeValid ctx) Map.empty)
     else hasValidationErrors params ls tx
 
@@ -320,11 +320,9 @@ getTxExUnitsWithLogs params utxo (C.Api.ShelleyTx _ tx) =
       Left (P.Ledger.Phase2, P.Ledger.ScriptFailure (PV1.EvaluationError logs ("CekEvaluationFailure: " ++ show ce)))
     toCardanoLedgerError e = Left (P.Ledger.Phase2, P.Ledger.CardanoLedgerValidationError $ Text.pack $ show e)
 
-createTransactionBody ::
+createTransaction ::
   EmulatorParams ->
   P.Ledger.CardanoBuildTx ->
-  Either P.Ledger.ToCardanoError (C.Api.TxBody C.Api.DijkstraEra)
-createTransactionBody params (P.Ledger.CardanoBuildTx bodyContent) =
-  first (P.Ledger.TxBodyError . C.Api.displayError) $
-    C.Api.createTransactionBody C.Api.shelleyBasedEra $
-      bodyContent {C.Api.txProtocolParams = C.Api.BuildTxWith $ Just $ ledgerProtocolParameters params}
+  Either P.Ledger.ToCardanoError (C.Api.Tx C.Api.DijkstraEra)
+createTransaction params (P.Ledger.CardanoBuildTx bodyContent) =
+  P.Ledger.createTransaction . P.Ledger.CardanoBuildTx $ Exp.setTxProtocolParams (emulatorPParams params) bodyContent

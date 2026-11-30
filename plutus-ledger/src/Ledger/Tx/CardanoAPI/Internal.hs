@@ -15,16 +15,17 @@
 -- in the "Ledger.V1.CardanoAPI" to "Ledger.V4.CardanoAPI" modules.
 module Ledger.Tx.CardanoAPI.Internal
   ( EmulatorEra,
+    EmulatorLedgerEra,
+    EmulatorLedgerTx,
+    getLedgerTx,
     CardanoBuildTx (..),
     CardanoTx (..),
     getEmulatorEraTx,
     pattern CardanoEmulatorEraTx,
     withIsCardanoEra,
-    createTransactionBody,
-    fromTxScriptValidity,
-    toTxScriptValidity,
-    plutusScriptsFromTxBody,
-    scriptDataFromCardanoTxBody,
+    createTransaction,
+    plutusScriptsFromLedgerTx,
+    scriptDataFromLedgerTx,
     redeemerPtrFromCardanoRdmrPtr,
     fromLedgerScript,
 
@@ -60,13 +61,12 @@ module Ledger.Tx.CardanoAPI.Internal
     toCardanoAssetName,
     fromCardanoAssetId,
     toCardanoAssetId,
-    fromCardanoFee,
-    toCardanoFee,
     fromCardanoLovelace,
     toCardanoLovelace,
 
     -- * Validity ranges and slots
     fromCardanoValidityRange,
+    fromLedgerValidityInterval,
     toCardanoValidityRange,
     fromCardanoValidityLowerBound,
     toCardanoValidityLowerBound,
@@ -96,13 +96,18 @@ module Ledger.Tx.CardanoAPI.Internal
 where
 
 import Cardano.Api qualified as C
+import Cardano.Api.Experimental qualified as Exp
+import Cardano.Api.Experimental.Tx qualified as Exp
+import Cardano.Ledger.Allegra.Scripts (ValidityInterval (ValidityInterval))
 import Cardano.Ledger.Alonzo.Scripts qualified as Alonzo
+import Cardano.Ledger.Alonzo.TxWits (datsTxWitsL, rdmrsTxWitsL)
 import Cardano.Ledger.Alonzo.TxWits qualified as Wits
+import Cardano.Ledger.BaseTypes (strictMaybeToMaybe)
 import Cardano.Ledger.Coin (Coin (Coin))
 import Cardano.Ledger.Conway.Scripts qualified as Conway
 import Cardano.Ledger.Core qualified as Ledger
 import Control.Applicative ((<|>))
-import Control.Lens ((<&>))
+import Control.Lens ((<&>), (^.))
 import Data.Aeson (FromJSON (parseJSON), ToJSON (toJSON), Value (Object), object, (.:), (.=))
 import Data.Aeson.Types (parseFail, prependFailure, typeMismatch)
 import Data.Bifunctor (first)
@@ -128,8 +133,25 @@ import PlutusTx.Builtins (BuiltinData, fromBuiltin, toBuiltin)
 
 type EmulatorEra = C.DijkstraEra
 
-newtype CardanoBuildTx = CardanoBuildTx {getCardanoBuildTx :: C.TxBodyContent C.BuildTx EmulatorEra}
-  deriving stock (Show, Eq, Generic)
+-- | The ledger era of 'EmulatorEra'.
+type EmulatorLedgerEra = C.ShelleyLedgerEra EmulatorEra
+
+-- | A ledger transaction of 'EmulatorLedgerEra'.
+type EmulatorLedgerTx = Ledger.Tx Ledger.TopTx EmulatorLedgerEra
+
+getLedgerTx :: C.Tx EmulatorEra -> EmulatorLedgerTx
+getLedgerTx (C.ShelleyTx _ tx) = tx
+
+newtype CardanoBuildTx = CardanoBuildTx {getCardanoBuildTx :: Exp.TxBodyContent EmulatorLedgerEra}
+  deriving stock (Generic)
+
+-- | 'Exp.TxBodyContent' has no 'Show' or 'Eq' instance: two contents are
+-- equal when they build the same transaction.
+instance Eq CardanoBuildTx where
+  a == b = createTransaction a == createTransaction b
+
+instance Show CardanoBuildTx where
+  showsPrec d tx = showParen (d > 10) $ showString "CardanoBuildTx " . showsPrec 11 (createTransaction tx)
 
 -- | Cardano tx from any era.
 data CardanoTx where
@@ -186,28 +208,13 @@ instance FromJSON CardanoTx where
 withIsCardanoEra :: C.CardanoEra era -> ((C.IsCardanoEra era) => r) -> r
 withIsCardanoEra = C.cardanoEraConstraints
 
--- | Given a 'C.TxScriptValidity era', if the @era@ supports scripts, return a
--- @True@ or @False@ depending on script validity. If the @era@ does not support
--- scripts, always return @True@.
-fromTxScriptValidity :: C.TxScriptValidity era -> Bool
-fromTxScriptValidity (C.TxScriptValidity _ C.ScriptValid) = True
-fromTxScriptValidity (C.TxScriptValidity _ C.ScriptInvalid) = False
-fromTxScriptValidity C.TxScriptValidityNone = True
-
-toTxScriptValidity :: C.ShelleyBasedEra era -> Bool -> C.TxScriptValidity era
-toTxScriptValidity sbe valid = case C.forShelleyBasedEraInEonMaybe sbe id of
-  Just eon -> C.TxScriptValidity eon (if valid then C.ScriptValid else C.ScriptInvalid)
-  Nothing -> C.TxScriptValidityNone
-
--- | Given a 'C.TxBody' from a 'C.Tx era', return the datums and redeemers along
+-- | Given a ledger transaction, return the datums and redeemers along
 -- with their hashes.
-scriptDataFromCardanoTxBody ::
-  C.TxBody EmulatorEra ->
-  (Map DatumHash Datum, PV1.Redeemers)
-scriptDataFromCardanoTxBody (C.ShelleyTxBody _ _ _ C.TxBodyNoScriptData _ _) = (mempty, mempty)
-scriptDataFromCardanoTxBody (C.ShelleyTxBody _ _ _ (C.TxBodyScriptData _ (Wits.TxDats dats) (Wits.Redeemers reds)) _ _) =
-  (datums, redeemers)
+scriptDataFromLedgerTx :: EmulatorLedgerTx -> (Map DatumHash Datum, PV1.Redeemers)
+scriptDataFromLedgerTx tx = (datums, redeemers)
   where
+    Wits.TxDats dats = tx ^. Ledger.witsTxL . datsTxWitsL
+    Wits.Redeemers reds = tx ^. Ledger.witsTxL . rdmrsTxWitsL
     datums =
       Map.fromList
         [ (datumHash d, d)
@@ -226,17 +233,18 @@ redeemerPtrFromCardanoRdmrPtr purpose =
     ptr PV1.Spend (Alonzo.toSpendingPurpose purpose)
       <|> ptr PV1.Mint (Alonzo.toMintingPurpose purpose)
       <|> ptr PV1.Cert (Alonzo.toCertifyingPurpose purpose)
-      <|> ptr PV1.Reward (Alonzo.toRewardingPurpose purpose)
+      <|> ptr PV1.Reward (Alonzo.toWithdrawingPurpose purpose)
       <|> ptr PV1.Reward (Conway.toVotingPurpose purpose)
       <|> ptr PV1.Reward (Conway.toProposingPurpose purpose)
   where
     ptr tg = fmap (\(Alonzo.AsIx ix) -> PV1.RedeemerPtr tg (toInteger ix))
 
--- | Extract plutus scripts from a Cardano API tx body.
-plutusScriptsFromTxBody :: C.TxBody era -> Map ScriptHash (Versioned Script)
-plutusScriptsFromTxBody (C.ShelleyTxBody sbe _ scripts _ _ _) =
+-- | Extract plutus scripts from the witnesses of a ledger transaction.
+plutusScriptsFromLedgerTx :: EmulatorLedgerTx -> Map ScriptHash (Versioned Script)
+plutusScriptsFromLedgerTx tx =
   Map.fromList $
-    mapMaybe (fmap (\s -> (toScriptHash s, s)) . fromLedgerScript sbe) scripts
+    mapMaybe (fmap (\s -> (toScriptHash s, s)) . fromLedgerScript C.shelleyBasedEra) $
+      Map.elems (tx ^. Ledger.witsTxL . Ledger.scriptTxWitsL)
 
 fromLedgerScript ::
   C.ShelleyBasedEra era ->
@@ -244,10 +252,12 @@ fromLedgerScript ::
   Maybe (Versioned Script)
 fromLedgerScript e s = fromCardanoScriptInEra $ C.fromShelleyBasedScript e s
 
-createTransactionBody :: CardanoBuildTx -> Either ToCardanoError (C.TxBody EmulatorEra)
-createTransactionBody (CardanoBuildTx txBodyContent) =
+-- | Build the unsigned transaction described by a 'CardanoBuildTx'.
+createTransaction :: CardanoBuildTx -> Either ToCardanoError (C.Tx EmulatorEra)
+createTransaction (CardanoBuildTx txBodyContent) =
   first (TxBodyError . C.displayError) $
-    C.createTransactionBody C.shelleyBasedEra txBodyContent
+    (\(Exp.UnsignedTx tx) -> C.ShelleyTx C.shelleyBasedEra tx)
+      <$> Exp.makeUnsignedTx Exp.DijkstraEra txBodyContent
 
 fromCardanoScriptHash :: C.ScriptHash -> ScriptHash
 fromCardanoScriptHash = fromScriptHash
@@ -321,8 +331,9 @@ refScriptToScriptHash :: C.ReferenceScript era -> Maybe ScriptHash
 refScriptToScriptHash C.ReferenceScriptNone = Nothing
 refScriptToScriptHash (C.ReferenceScript _ (C.ScriptInAnyLang _ s)) = Just $ fromScriptHash $ C.hashScript s
 
-fromCardanoMintValue :: C.TxMintValue build era -> C.Value
-fromCardanoMintValue = C.txMintValueToValue
+fromCardanoMintValue :: Exp.TxMintValue era -> C.Value
+fromCardanoMintValue (Exp.TxMintValue mint) =
+  mconcat [C.policyAssetsToValue policyId assets | (policyId, (assets, _)) <- Map.toList mint]
 
 adaToCardanoValue :: V1.Lovelace -> C.Value
 adaToCardanoValue (V1.Lovelace n) = fromList [(C.AdaAssetId, C.Quantity n)]
@@ -373,12 +384,6 @@ toCardanoAssetId currencySymbol tokenName
         <$> toCardanoPolicyId (toMintingPolicyHash currencySymbol)
         <*> toCardanoAssetName tokenName
 
-fromCardanoFee :: C.TxFee era -> Coin
-fromCardanoFee (C.TxFeeExplicit _ lovelace) = lovelace
-
-toCardanoFee :: Coin -> C.TxFee EmulatorEra
-toCardanoFee = C.TxFeeExplicit C.shelleyBasedEra
-
 fromCardanoLovelace :: Coin -> V1.Value
 fromCardanoLovelace (Coin lovelace) = V1.lovelaceValue (V1.Lovelace lovelace)
 
@@ -390,37 +395,35 @@ toCardanoLovelace value =
   where
     V1.Lovelace lovelace = V1.lovelaceValueOf value
 
-fromCardanoValidityRange :: C.TxValidityLowerBound era -> C.TxValidityUpperBound era -> SlotRange
+fromCardanoValidityRange :: Maybe C.SlotNo -> Maybe C.SlotNo -> SlotRange
 fromCardanoValidityRange l u = PV1.Interval (fromCardanoValidityLowerBound l) (fromCardanoValidityUpperBound u)
 
-toCardanoValidityRange ::
-  SlotRange ->
-  Either ToCardanoError (C.TxValidityLowerBound EmulatorEra, C.TxValidityUpperBound EmulatorEra)
+fromLedgerValidityInterval :: ValidityInterval -> SlotRange
+fromLedgerValidityInterval (ValidityInterval l u) =
+  fromCardanoValidityRange (strictMaybeToMaybe l) (strictMaybeToMaybe u)
+
+toCardanoValidityRange :: SlotRange -> Either ToCardanoError (Maybe C.SlotNo, Maybe C.SlotNo)
 toCardanoValidityRange (PV1.Interval l u) = (,) <$> toCardanoValidityLowerBound l <*> toCardanoValidityUpperBound u
 
-fromCardanoValidityLowerBound :: C.TxValidityLowerBound era -> PV1.LowerBound Slot
-fromCardanoValidityLowerBound C.TxValidityNoLowerBound = PV1.LowerBound PV1.NegInf True
-fromCardanoValidityLowerBound (C.TxValidityLowerBound _ slotNo) = PV1.LowerBound (PV1.Finite $ fromCardanoSlotNo slotNo) True
+fromCardanoValidityLowerBound :: Maybe C.SlotNo -> PV1.LowerBound Slot
+fromCardanoValidityLowerBound Nothing = PV1.LowerBound PV1.NegInf True
+fromCardanoValidityLowerBound (Just slotNo) = PV1.LowerBound (PV1.Finite $ fromCardanoSlotNo slotNo) True
 
-toCardanoValidityLowerBound ::
-  PV1.LowerBound Slot -> Either ToCardanoError (C.TxValidityLowerBound EmulatorEra)
-toCardanoValidityLowerBound (PV1.LowerBound PV1.NegInf _) = pure C.TxValidityNoLowerBound
+toCardanoValidityLowerBound :: PV1.LowerBound Slot -> Either ToCardanoError (Maybe C.SlotNo)
+toCardanoValidityLowerBound (PV1.LowerBound PV1.NegInf _) = pure Nothing
 toCardanoValidityLowerBound (PV1.LowerBound (PV1.Finite slotNo) closed) =
-  pure
-    . C.TxValidityLowerBound C.AllegraEraOnwardsDijkstra
-    . toCardanoSlotNo
-    $ if slotNo < 0 then 0 else if closed then slotNo else slotNo + 1
+  pure . Just . toCardanoSlotNo $
+    if slotNo < 0 then 0 else if closed then slotNo else slotNo + 1
 toCardanoValidityLowerBound (PV1.LowerBound PV1.PosInf _) = Left InvalidValidityRange
 
-fromCardanoValidityUpperBound :: C.TxValidityUpperBound era -> PV1.UpperBound Slot
-fromCardanoValidityUpperBound (C.TxValidityUpperBound _ Nothing) = PV1.UpperBound PV1.PosInf True
-fromCardanoValidityUpperBound (C.TxValidityUpperBound _ (Just slotNo)) = PV1.UpperBound (PV1.Finite $ fromCardanoSlotNo slotNo) False
+fromCardanoValidityUpperBound :: Maybe C.SlotNo -> PV1.UpperBound Slot
+fromCardanoValidityUpperBound Nothing = PV1.UpperBound PV1.PosInf True
+fromCardanoValidityUpperBound (Just slotNo) = PV1.UpperBound (PV1.Finite $ fromCardanoSlotNo slotNo) False
 
-toCardanoValidityUpperBound ::
-  PV1.UpperBound Slot -> Either ToCardanoError (C.TxValidityUpperBound EmulatorEra)
-toCardanoValidityUpperBound (PV1.UpperBound PV1.PosInf _) = pure $ C.TxValidityUpperBound C.shelleyBasedEra Nothing
+toCardanoValidityUpperBound :: PV1.UpperBound Slot -> Either ToCardanoError (Maybe C.SlotNo)
+toCardanoValidityUpperBound (PV1.UpperBound PV1.PosInf _) = pure Nothing
 toCardanoValidityUpperBound (PV1.UpperBound (PV1.Finite slotNo) closed) =
-  pure . C.TxValidityUpperBound C.shelleyBasedEra . Just . toCardanoSlotNo $
+  pure . Just . toCardanoSlotNo $
     if closed then slotNo + 1 else slotNo
 toCardanoValidityUpperBound (PV1.UpperBound PV1.NegInf _) = Left InvalidValidityRange
 

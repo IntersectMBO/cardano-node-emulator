@@ -50,10 +50,12 @@ module Ledger.Index
 where
 
 import Cardano.Api qualified as C
+import Cardano.Api.Experimental qualified as Exp
+import Cardano.Api.Experimental.Tx qualified as Exp
 import Cardano.Ledger.Coin (Coin (Coin))
 import Cardano.Ledger.Core (PParams, getMinCoinTxOut)
 import Cardano.Ledger.Shelley.API qualified as C.Ledger
-import Control.Lens (alaf, (&), (.~), (<&>))
+import Control.Lens (alaf, (&), (.~))
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Monoid (Ap (..))
@@ -75,7 +77,7 @@ import Ledger.Tx
     txOutValue,
   )
 import Ledger.Tx.CardanoAPI (fromPlutusTxOut, toCardanoTxOutValue)
-import Ledger.Tx.CardanoAPI.Internal (EmulatorEra)
+import Ledger.Tx.CardanoAPI.Internal (CardanoBuildTx (CardanoBuildTx), EmulatorEra, createTransaction)
 import Ledger.Tx.Internal qualified as Tx
 import Ledger.Value.CardanoAPI (Value, lovelaceToValue)
 import PlutusLedgerApi.V1 qualified as PV1
@@ -211,13 +213,14 @@ genesisTxIn = C.TxIn (C.TxId "01f4b788593d4f70de2a45c2e1e87088bfbdfa29577ae1b62a
 createGenesisTransaction :: Map.Map LedgerAddress Value -> CardanoTx
 createGenesisTransaction vals =
   let txBodyContent =
-        Tx.emptyTxBodyContent
-          { C.txIns = [(genesisTxIn, C.BuildTxWith (C.KeyWitness C.KeyWitnessForSpending))],
-            C.txOuts =
-              Map.toList vals <&> \(changeAddr, v) ->
+        Exp.setTxIns [(genesisTxIn, Exp.AnyKeyWitnessPlaceholder)]
+          . Exp.setTxOuts
+            [ Exp.TxOut . C.toShelleyTxOut C.shelleyBasedEra $
                 C.TxOut changeAddr (toCardanoTxOutValue v) C.TxOutDatumNone C.ReferenceScriptNone
-          }
-      txBody =
-        either (error . ("createGenesisTransaction: Can't create TxBody: " <>) . show) id $
-          C.createTransactionBody C.shelleyBasedEra txBodyContent
-   in CardanoEmulatorEraTx $ C.Tx txBody []
+            | (changeAddr, v) <- Map.toList vals
+            ]
+          $ Tx.emptyTxBodyContent
+      tx =
+        either (error . ("createGenesisTransaction: Can't create Tx: " <>) . show) id $
+          createTransaction (CardanoBuildTx txBodyContent)
+   in CardanoEmulatorEraTx tx

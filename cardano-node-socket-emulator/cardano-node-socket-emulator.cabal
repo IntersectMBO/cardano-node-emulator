@@ -37,7 +37,7 @@ library
       NamedFieldPuns
       ScopedTypeVariables
       StandaloneDeriving
-  ghc-options: -Wall -Wno-deprecations -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wnoncanonical-monad-instances -Wredundant-constraints -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors -fplugin=Polysemy.Plugin
+  ghc-options: -Wall -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wnoncanonical-monad-instances -Wredundant-constraints -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors -fplugin=Polysemy.Plugin
   build-depends:
       aeson >=2
     , async
@@ -117,7 +117,7 @@ executable cardano-node-socket-emulator
       NamedFieldPuns
       ScopedTypeVariables
       StandaloneDeriving
-  ghc-options: -Wall -Wno-deprecations -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wnoncanonical-monad-instances -Wredundant-constraints -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors -fplugin=Polysemy.Plugin
+  ghc-options: -Wall -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wnoncanonical-monad-instances -Wredundant-constraints -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors -fplugin=Polysemy.Plugin
   build-depends:
       base >=4.9 && <5
     , cardano-node-socket-emulator

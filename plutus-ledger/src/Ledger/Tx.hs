@@ -4,7 +4,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RankNTypes #-}
-{-# LANGUAGE RecordWildCards #-}
 {-# OPTIONS_GHC -Wno-redundant-constraints #-}
 {-# OPTIONS_GHC -fno-warn-orphans #-}
 
@@ -48,12 +47,27 @@ where
 
 -- for re-export
 
-import Cardano.Api (TxBodyContent (txValidityUpperBound))
 import Cardano.Api qualified as C
 import Cardano.Api.Experimental qualified as Exp
+import Cardano.Api.Experimental.Tx qualified as Exp
+import Cardano.Ledger.Allegra.Core (vldtTxBodyL)
+import Cardano.Ledger.Alonzo.Core
+  ( collateralInputsTxBodyL,
+    reqSignerHashesTxBodyG,
+  )
+import Cardano.Ledger.Babbage.Core
+  ( collateralReturnTxBodyL,
+    referenceInputsTxBodyL,
+    totalCollateralTxBodyL,
+  )
+import Cardano.Ledger.BaseTypes (strictMaybeToMaybe)
 import Cardano.Ledger.Coin (Coin)
-import Control.Lens (Lens', lens)
-import Data.Coerce (coerce)
+import Cardano.Ledger.Core qualified as Ledger
+import Cardano.Ledger.Keys (coerceKeyRole)
+import Cardano.Ledger.Mary.Core (mintTxBodyL)
+import Cardano.Ledger.Mary.Value (MaryValue (MaryValue))
+import Control.Lens (Lens', lens, (^.))
+import Data.Foldable (toList)
 import Data.List (genericLength)
 import Data.Map (Map)
 import Data.Map qualified as Map
@@ -65,8 +79,8 @@ import Ledger.Orphans ()
 import Ledger.Slot (SlotRange)
 import Ledger.Tx.CardanoAPI
   ( CardanoTx (CardanoTx),
-    EmulatorEra,
     ToCardanoError (..),
+    getLedgerTx,
     pattern CardanoEmulatorEraTx,
   )
 import Ledger.Tx.CardanoAPI qualified as CardanoAPI
@@ -77,8 +91,9 @@ import Prettyprinter (Pretty (pretty), colon, hang, nest, viaShow, vsep, (<+>))
 
 instance Pretty CardanoTx where
   pretty tx =
-    let renderScriptWitnesses (CardanoEmulatorEraTx (C.Tx (C.ShelleyTxBody _ _ scripts _ _ _) _)) =
-          [hang 2 (vsep ("attached scripts:" : fmap viaShow scripts)) | not (null scripts)]
+    let renderScriptWitnesses (CardanoEmulatorEraTx ctx) =
+          let scripts = Map.elems $ getLedgerTx ctx ^. Ledger.witsTxL . Ledger.scriptTxWitsL
+           in [hang 2 (vsep ("attached scripts:" : fmap viaShow scripts)) | not (null scripts)]
         lines' =
           [ hang 2 (vsep ("inputs:" : fmap (("-" <+>) . pretty) (getCardanoTxInputs tx))),
             hang 2 (vsep ("reference inputs:" : fmap (("-" <+>) . pretty) (getCardanoTxReferenceInputs tx))),
@@ -112,43 +127,35 @@ instance Pretty CardanoTx where
      in nest 2 $ vsep ["Tx" <+> pretty (getCardanoTxId tx) <> colon, vsep lines']
 
 instance Pretty CardanoAPI.CardanoBuildTx where
-  pretty txBodyContent = case C.makeSignedTransaction [] <$> CardanoAPI.createTransactionBody txBodyContent of
+  pretty txBodyContent = case CardanoAPI.createTransaction txBodyContent of
     Right tx -> pretty $ CardanoEmulatorEraTx tx
     _ -> viaShow txBodyContent
 
-getTxBodyContent :: CardanoTx -> C.TxBodyContent C.ViewTx EmulatorEra
-getTxBodyContent (CardanoEmulatorEraTx tx) = C.getTxBodyContent $ C.getTxBody tx
+-- | The ledger body of an emulator era transaction.
+getLedgerTxBody :: CardanoTx -> Ledger.TxBody Ledger.TopTx CardanoAPI.EmulatorLedgerEra
+getLedgerTxBody (CardanoEmulatorEraTx tx) = CardanoAPI.getLedgerTx tx ^. Ledger.bodyTxL
 
 getCardanoTxId :: CardanoTx -> C.TxId
 getCardanoTxId = getCardanoApiTxId
 
 getCardanoApiTxId :: CardanoTx -> C.TxId
-getCardanoApiTxId (CardanoTx (C.Tx body _) _) = C.getTxId body
+getCardanoApiTxId (CardanoTx (C.ShelleyTx sbe tx) _) =
+  C.shelleyBasedEraConstraints sbe $ C.fromShelleyTxId (Ledger.txIdTx tx)
 
 getCardanoTxInputs :: CardanoTx -> [C.TxIn]
-getCardanoTxInputs = getTxBodyContentInputs . getTxBodyContent
-
-getTxBodyContentInputs :: C.TxBodyContent ctx era -> [C.TxIn]
-getTxBodyContentInputs C.TxBodyContent {..} =
-  fmap fst txIns
+getCardanoTxInputs tx = C.fromShelleyTxIn <$> toList (getLedgerTxBody tx ^. Ledger.inputsTxBodyL)
 
 getCardanoTxCollateralInputs :: CardanoTx -> [C.TxIn]
-getCardanoTxCollateralInputs = getTxBodyContentCollateralInputs . getTxBodyContent
-
-getTxBodyContentCollateralInputs :: C.TxBodyContent ctx era -> [C.TxIn]
-getTxBodyContentCollateralInputs C.TxBodyContent {..} = CardanoAPI.fromCardanoTxInsCollateral txInsCollateral
+getCardanoTxCollateralInputs tx = C.fromShelleyTxIn <$> toList (getLedgerTxBody tx ^. collateralInputsTxBodyL)
 
 getCardanoTxReferenceInputs :: CardanoTx -> [C.TxIn]
-getCardanoTxReferenceInputs (CardanoTx tx _) = txInsReferenceToTxIns $ C.txInsReference $ C.getTxBodyContent $ C.getTxBody tx
-  where
-    txInsReferenceToTxIns C.TxInsReferenceNone = []
-    txInsReferenceToTxIns (C.TxInsReference _ txIns' _) = txIns'
+getCardanoTxReferenceInputs tx = C.fromShelleyTxIn <$> toList (getLedgerTxBody tx ^. referenceInputsTxBodyL)
 
 getCardanoTxOutRefs :: CardanoTx -> [(TxOut, C.TxIn)]
-getCardanoTxOutRefs (CardanoEmulatorEraTx tx) =
-  mkOut <$> zip [0 ..] (coerce $ C.txOuts $ C.getTxBodyContent $ C.getTxBody tx)
+getCardanoTxOutRefs tx =
+  mkOut <$> zip [0 ..] (toList $ getLedgerTxBody tx ^. Ledger.outputsTxBodyL)
   where
-    mkOut (i, o) = (o, C.TxIn (C.getTxId $ C.getTxBody tx) (C.TxIx i))
+    mkOut (i, o) = (fromLedgerTxOut o, C.TxIn (getCardanoTxId tx) (C.TxIx i))
 
 getCardanoTxOutputs :: CardanoTx -> [TxOut]
 getCardanoTxOutputs = fmap fst . getCardanoTxOutRefs
@@ -160,80 +167,79 @@ getCardanoTxSpentOutputs :: CardanoTx -> Set C.TxIn
 getCardanoTxSpentOutputs = Set.fromList . getCardanoTxInputs
 
 getCardanoTxReturnCollateral :: CardanoTx -> Maybe TxOut
-getCardanoTxReturnCollateral = getTxBodyContentReturnCollateral . getTxBodyContent
-
-getTxBodyContentReturnCollateral :: C.TxBodyContent ctx EmulatorEra -> Maybe TxOut
-getTxBodyContentReturnCollateral C.TxBodyContent {..} =
-  case txReturnCollateral of
-    C.TxReturnCollateralNone -> Nothing
-    C.TxReturnCollateral _ txOut -> Just $ TxOut txOut
+getCardanoTxReturnCollateral tx =
+  fromLedgerTxOut <$> strictMaybeToMaybe (getLedgerTxBody tx ^. collateralReturnTxBodyL)
 
 getCardanoTxProducedReturnCollateral :: CardanoTx -> Map C.TxIn TxOut
-getCardanoTxProducedReturnCollateral tx@(CardanoEmulatorEraTx tx') =
-  maybe Map.empty (Map.singleton (C.TxIn (getCardanoTxId tx) (C.TxIx (genericLength $ C.txOuts $ C.getTxBodyContent $ C.getTxBody tx')))) $
+getCardanoTxProducedReturnCollateral tx =
+  maybe Map.empty (Map.singleton (C.TxIn (getCardanoTxId tx) (C.TxIx (genericLength $ getCardanoTxOutputs tx)))) $
     getCardanoTxReturnCollateral tx
 
 getCardanoTxTotalCollateral :: CardanoTx -> Maybe Coin
-getCardanoTxTotalCollateral (CardanoEmulatorEraTx tx) =
-  CardanoAPI.fromCardanoTotalCollateral $ C.txTotalCollateral $ C.getTxBodyContent $ C.getTxBody tx
+getCardanoTxTotalCollateral tx = strictMaybeToMaybe $ getLedgerTxBody tx ^. totalCollateralTxBodyL
 
 getCardanoTxFee :: CardanoTx -> Coin
-getCardanoTxFee (CardanoTx tx _) = CardanoAPI.fromCardanoFee $ C.txFee $ C.getTxBodyContent $ C.getTxBody tx
+getCardanoTxFee tx = getLedgerTxBody tx ^. Ledger.feeTxBodyL
 
 getCardanoTxMint :: CardanoTx -> C.Value
-getCardanoTxMint = getTxBodyContentMint . getTxBodyContent
-
-getTxBodyContentMint :: C.TxBodyContent ctx era -> C.Value
-getTxBodyContentMint C.TxBodyContent {..} = C.txMintValueToValue txMintValue
+getCardanoTxMint tx = C.fromMaryValue . MaryValue mempty $ getLedgerTxBody tx ^. mintTxBodyL
 
 getCardanoTxValidityRange :: CardanoTx -> SlotRange
-getCardanoTxValidityRange (CardanoTx tx _) =
-  let bodyContent = C.getTxBodyContent $ C.getTxBody tx
-   in CardanoAPI.fromCardanoValidityRange (C.txValidityLowerBound bodyContent) (C.txValidityUpperBound bodyContent)
+getCardanoTxValidityRange tx = CardanoAPI.fromLedgerValidityInterval $ getLedgerTxBody tx ^. vldtTxBodyL
 
 getCardanoTxData :: CardanoTx -> Map V1.DatumHash V1.Datum
-getCardanoTxData (CardanoEmulatorEraTx (C.Tx txBody _)) = fst $ CardanoAPI.scriptDataFromCardanoTxBody txBody
+getCardanoTxData (CardanoEmulatorEraTx tx) = fst $ CardanoAPI.scriptDataFromLedgerTx $ CardanoAPI.getLedgerTx tx
 
-getTxBodyContentCerts :: C.TxBodyContent ctx era -> [Exp.Certificate (C.ShelleyLedgerEra era)]
-getTxBodyContentCerts C.TxBodyContent {..} = case txCertificates of
-  C.TxCertificatesNone -> mempty
-  C.TxCertificates _ certs -> fst <$> OMap.toAscList certs
+getCardanoTxRedeemers :: CardanoTx -> PV1Tx.Redeemers
+getCardanoTxRedeemers (CardanoEmulatorEraTx tx) = snd $ CardanoAPI.scriptDataFromLedgerTx $ CardanoAPI.getLedgerTx tx
+
+getCardanoTxExtraKeyWitnesses :: CardanoTx -> [C.Hash C.PaymentKey]
+getCardanoTxExtraKeyWitnesses tx =
+  C.PaymentKeyHash . coerceKeyRole <$> toList (getLedgerTxBody tx ^. reqSignerHashesTxBodyG)
+
+fromLedgerTxOut :: Ledger.TxOut CardanoAPI.EmulatorLedgerEra -> TxOut
+fromLedgerTxOut = TxOut . C.fromShelleyTxOut C.shelleyBasedEra
+
+toLedgerTxOut :: TxOut -> Ledger.TxOut CardanoAPI.EmulatorLedgerEra
+toLedgerTxOut = C.toShelleyTxOut C.shelleyBasedEra . toCtxUTxOTxOut
+
+-- * Functions on the content of a transaction being built
+
+getTxBodyContentInputs :: Exp.TxBodyContent era -> [C.TxIn]
+getTxBodyContentInputs = fmap fst . Exp.txIns
+
+getTxBodyContentCollateralInputs :: Exp.TxBodyContent era -> [C.TxIn]
+getTxBodyContentCollateralInputs = Exp.txInsCollateral
+
+getTxBodyContentReturnCollateral :: Exp.TxBodyContent CardanoAPI.EmulatorLedgerEra -> Maybe TxOut
+getTxBodyContentReturnCollateral = fmap (TxOut . C.fromShelleyTxOut C.shelleyBasedEra . Exp.unTxReturnCollateral) . Exp.txReturnCollateral
+
+getTxBodyContentMint :: Exp.TxBodyContent era -> C.Value
+getTxBodyContentMint = CardanoAPI.fromCardanoMintValue . Exp.txMintValue
+
+getTxBodyContentCerts :: Exp.TxBodyContent era -> [Exp.Certificate era]
+getTxBodyContentCerts = fmap fst . OMap.toAscList . Exp.unTxCertificates . Exp.txCertificates
 
 -- TODO: add txMetaData
 
 txBodyContentIns ::
   Lens'
-    (C.TxBodyContent C.BuildTx EmulatorEra)
-    [(C.TxIn, C.BuildTxWith C.BuildTx (C.Witness C.WitCtxTxIn EmulatorEra))]
-txBodyContentIns = lens C.txIns (\bodyContent ins -> bodyContent {C.txIns = ins})
+    (Exp.TxBodyContent CardanoAPI.EmulatorLedgerEra)
+    [(C.TxIn, Exp.AnyWitness CardanoAPI.EmulatorLedgerEra)]
+txBodyContentIns = lens Exp.txIns (flip Exp.setTxIns)
 
-txBodyContentCollateralIns :: Lens' (C.TxBodyContent C.BuildTx EmulatorEra) [C.TxIn]
-txBodyContentCollateralIns =
+txBodyContentCollateralIns :: Lens' (Exp.TxBodyContent CardanoAPI.EmulatorLedgerEra) [C.TxIn]
+txBodyContentCollateralIns = lens Exp.txInsCollateral (flip Exp.setTxInsCollateral)
+
+txBodyContentOuts :: Lens' (Exp.TxBodyContent CardanoAPI.EmulatorLedgerEra) [TxOut]
+txBodyContentOuts =
   lens
-    ( \bodyContent -> case C.txInsCollateral bodyContent of
-        C.TxInsCollateralNone -> []
-        C.TxInsCollateral _ txIns -> txIns
-    )
-    ( \bodyContent ins ->
-        bodyContent
-          { C.txInsCollateral = case ins of [] -> C.TxInsCollateralNone; _ -> C.TxInsCollateral C.AlonzoEraOnwardsDijkstra ins
-          }
-    )
-
-txBodyContentOuts :: Lens' (C.TxBodyContent ctx EmulatorEra) [TxOut]
-txBodyContentOuts = lens (map TxOut . C.txOuts) (\bodyContent outs -> bodyContent {C.txOuts = map getTxOut outs})
-
-getCardanoTxRedeemers :: CardanoTx -> PV1Tx.Redeemers
-getCardanoTxRedeemers (CardanoEmulatorEraTx (C.Tx txBody _)) = snd $ CardanoAPI.scriptDataFromCardanoTxBody txBody
-
-getCardanoTxExtraKeyWitnesses :: CardanoTx -> [C.Hash C.PaymentKey]
-getCardanoTxExtraKeyWitnesses (CardanoEmulatorEraTx tx) = case C.txExtraKeyWits $ C.getTxBodyContent $ C.getTxBody tx of
-  C.TxExtraKeyWitnessesNone -> mempty
-  C.TxExtraKeyWitnesses _ txwits -> txwits
+    (map (fromLedgerTxOut . (\(Exp.TxOut o) -> o)) . Exp.txOuts)
+    (\bodyContent outs -> Exp.setTxOuts (map (Exp.TxOut . toLedgerTxOut) outs) bodyContent)
 
 addCardanoTxWitness :: C.ShelleyWitnessSigningKey -> CardanoTx -> CardanoTx
 addCardanoTxWitness witness (CardanoEmulatorEraTx tx) =
-  CardanoEmulatorEraTx $ C.makeSignedTransaction (C.getTxWitnesses tx <> [newWit]) body
+  case Exp.signTx Exp.DijkstraEra [] [Exp.makeKeyWitness Exp.DijkstraEra unsigned witness] unsigned of
+    Exp.SignedTx signed -> CardanoEmulatorEraTx $ C.ShelleyTx C.shelleyBasedEra signed
   where
-    body = C.getTxBody tx
-    newWit = C.makeShelleyKeyWitness C.shelleyBasedEra body witness
+    unsigned = Exp.UnsignedTx $ CardanoAPI.getLedgerTx tx

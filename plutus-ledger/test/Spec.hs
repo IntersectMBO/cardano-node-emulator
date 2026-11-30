@@ -6,6 +6,8 @@
 module Main (main, genCardanoBuildTx, genCardanoTx) where
 
 import Cardano.Api qualified as C
+import Cardano.Api.Experimental qualified as Exp
+import Cardano.Api.Experimental.Tx qualified as Exp
 import Data.Aeson qualified as JSON
 import Data.Aeson.Extras qualified as JSON
 import Data.Aeson.Types qualified as Aeson
@@ -20,6 +22,7 @@ import Ledger.CardanoWallet qualified as CW
 import Ledger.Slot (Slot (Slot))
 import Ledger.Tx.CardanoAPI (CardanoBuildTx (CardanoBuildTx), CardanoTx (CardanoTx))
 import Ledger.Tx.CardanoAPISpec qualified
+import Ledger.Tx.Internal (emptyTxBodyContent)
 import Ledger.V1.CardanoAPI qualified as V1
 import Ledger.V2.CardanoAPI qualified as V2
 import Ledger.V3.CardanoAPI qualified as V3
@@ -174,19 +177,20 @@ txInOrdInstanceEquivalenceTest = property $ do
 
 genCardanoBuildTx :: Hedgehog.Gen CardanoBuildTx
 genCardanoBuildTx = do
-  tx <- Gen.genTxBodyContent C.ShelleyBasedEraDijkstra
-  let tx' =
-        tx
-          { C.txCertificates = C.TxCertificatesNone,
-            C.txUpdateProposal = C.TxUpdateProposalNone,
-            C.txAuxScripts = onlyPlutusScripts $ C.txAuxScripts tx
-          }
-  pure $ CardanoBuildTx tx'
-  where
-    onlyPlutusScripts C.TxAuxScriptsNone = C.TxAuxScriptsNone
-    onlyPlutusScripts (C.TxAuxScripts p scripts) = C.TxAuxScripts p $ filter isPlutusScript scripts
-    isPlutusScript (C.ScriptInEra _ C.PlutusScript {}) = True
-    isPlutusScript _ = False
+  ins <- Gen.list (Range.linear 1 5) Gen.genTxIn
+  collateral <- Gen.list (Range.linear 0 3) Gen.genTxIn
+  outs <- Gen.list (Range.linear 0 5) $ Gen.genTxOutUTxOContext C.ShelleyBasedEraDijkstra
+  fee <- Gen.genLovelace
+  lower <- Gen.maybe Gen.genSlotNo
+  upper <- Gen.maybe Gen.genSlotNo
+  pure . CardanoBuildTx
+    $ Exp.setTxIns [(i, Exp.AnyKeyWitnessPlaceholder) | i <- ins]
+      . Exp.setTxInsCollateral collateral
+      . Exp.setTxOuts [Exp.TxOut $ C.toShelleyTxOut C.shelleyBasedEra o | o <- outs]
+      . Exp.setTxFee fee
+      . maybe id Exp.setTxValidityLowerBound lower
+      . maybe id Exp.setTxValidityUpperBound upper
+    $ emptyTxBodyContent
 
 -- TODO Unfortunately, there's no way to get a warning if another era has been
 -- added to EraInMode. Alternative way?

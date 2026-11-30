@@ -14,10 +14,8 @@ default-extensions:
   - ImportQualifiedPost
   - MultiParamTypeClasses
   - ScopedTypeVariables
-# Deprecated cardano-api TxBody/StakeCredential APIs: migration to Cardano.Api.Experimental is deferred.
 ghc-options:
   -Wall
-  -Wno-deprecations
   -Wnoncanonical-monad-instances
   -Wno-unused-packages
   -Wincomplete-uni-patterns
@@ -39,7 +37,10 @@ library:
     - cardano-ledger-binary
     - cardano-crypto
     - cardano-crypto-class
+    - cardano-ledger-allegra
     - cardano-ledger-alonzo
+    - cardano-ledger-babbage
+    - cardano-ledger-mary
     - cardano-ledger-byron
     - cardano-ledger-conway
     - cardano-ledger-core

@@ -1,7 +1,6 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE GADTs #-}
-{-# LANGUAGE OverloadedLists #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 
@@ -11,10 +10,7 @@ module Ledger.Tx.CardanoAPI
   ( module Ledger.Tx.CardanoAPI.Internal,
     CardanoBuildTx (..),
     CardanoTx (..),
-    fromCardanoTxInsCollateral,
-    fromCardanoTotalCollateral,
     fromCardanoReturnCollateral,
-    toCardanoTotalCollateral,
     toCardanoReturnCollateral,
     toCardanoDatumWitness,
     toCardanoTxInReferenceWitnessHeader,
@@ -32,10 +28,14 @@ module Ledger.Tx.CardanoAPI
 where
 
 import Cardano.Api qualified as C
-import Cardano.Ledger.Core qualified as Ledger
+import Cardano.Api.Experimental.Tx qualified as Exp
+import Cardano.Ledger.Alonzo.Core qualified as Ledger
+import Cardano.Ledger.Keys (coerceKeyRole)
 import Cardano.Ledger.Shelley.API qualified as C.Ledger
+import Control.Lens ((^.))
 import Data.Bifunctor (bimap)
 import Data.Map qualified as Map
+import Data.Set qualified as Set
 import Ledger.Address qualified as P
 import Ledger.Common ()
 import Ledger.Index.Internal qualified as P
@@ -70,10 +70,6 @@ toCardanoScriptWitness datum redeemer scriptOrRef =
     <*> pure (C.unsafeHashableScriptData $ C.fromPlutusData $ PV1.toData redeemer)
     <*> pure zeroExecutionUnits
 
-fromCardanoTxInsCollateral :: C.TxInsCollateral era -> [C.TxIn]
-fromCardanoTxInsCollateral C.TxInsCollateralNone = []
-fromCardanoTxInsCollateral (C.TxInsCollateral _ txIns) = txIns
-
 toCardanoDatumWitness :: Maybe PV1.Datum -> C.ScriptDatum C.WitCtxTxIn
 toCardanoDatumWitness = maybe C.InlineScriptDatum (C.ScriptDatumForTxIn . Just . toCardanoScriptData . PV1.getDatum)
 
@@ -101,31 +97,16 @@ toCardanoTxInScriptWitnessHeader script =
     C.ScriptInEra era (C.PlutusScript v s) ->
       C.PlutusScriptWitness era v (C.PScript s)
 
-fromCardanoTotalCollateral :: C.TxTotalCollateral EmulatorEra -> Maybe C.Ledger.Coin
-fromCardanoTotalCollateral C.TxTotalCollateralNone = Nothing
-fromCardanoTotalCollateral (C.TxTotalCollateral _ lv) = Just lv
+fromCardanoReturnCollateral :: Exp.TxReturnCollateral EmulatorLedgerEra -> P.TxOut
+fromCardanoReturnCollateral (Exp.TxReturnCollateral txOut) = P.TxOut $ C.fromShelleyTxOut C.shelleyBasedEra txOut
 
-toCardanoTotalCollateral :: Maybe C.Ledger.Coin -> C.TxTotalCollateral EmulatorEra
-toCardanoTotalCollateral =
-  maybe
-    C.TxTotalCollateralNone
-    (C.TxTotalCollateral C.BabbageEraOnwardsDijkstra)
-
-fromCardanoReturnCollateral :: C.TxReturnCollateral C.CtxTx EmulatorEra -> Maybe P.TxOut
-fromCardanoReturnCollateral C.TxReturnCollateralNone = Nothing
-fromCardanoReturnCollateral (C.TxReturnCollateral _ txOut) = Just $ P.TxOut txOut
-
-toCardanoReturnCollateral :: Maybe P.TxOut -> C.TxReturnCollateral C.CtxTx EmulatorEra
-toCardanoReturnCollateral =
-  maybe
-    C.TxReturnCollateralNone
-    (C.TxReturnCollateral C.BabbageEraOnwardsDijkstra . P.getTxOut)
+toCardanoReturnCollateral :: P.TxOut -> Exp.TxReturnCollateral EmulatorLedgerEra
+toCardanoReturnCollateral = Exp.TxReturnCollateral . C.toShelleyTxOut C.shelleyBasedEra . P.toCtxUTxOTxOut
 
 getRequiredSigners :: C.Tx EmulatorEra -> [P.PaymentPubKeyHash]
 getRequiredSigners tx =
-  case C.txExtraKeyWits . C.getTxBodyContent $ C.getTxBody tx of
-    C.TxExtraKeyWitnessesNone -> []
-    C.TxExtraKeyWitnesses _ keyHashes -> P.PaymentPubKeyHash . P.toPlutusPubKeyHash <$> keyHashes
+  P.PaymentPubKeyHash . P.toPlutusPubKeyHash . C.PaymentKeyHash . coerceKeyRole
+    <$> Set.toList (getLedgerTx tx ^. Ledger.bodyTxL . Ledger.reqSignerHashesTxBodyG)
 
 toPlutusIndex ::
   C.Ledger.UTxO (C.ShelleyLedgerEra EmulatorEra) ->

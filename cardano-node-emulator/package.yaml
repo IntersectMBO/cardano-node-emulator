@@ -20,7 +20,6 @@ default-extensions:
   - StandaloneDeriving
 ghc-options:
   -Wall
-  -Wno-deprecations
   -Widentities
   -Wincomplete-record-updates
   -Wunused-packages

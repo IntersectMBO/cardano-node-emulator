@@ -20,6 +20,7 @@ default-extensions:
   - StandaloneDeriving
 ghc-options:
   -Wall
+  -Wno-deprecations
   -Widentities
   -Wincomplete-record-updates
   -Wunused-packages
@@ -44,7 +45,6 @@ library:
     - cardano-crypto
     - cardano-ledger-alonzo
     - cardano-ledger-api
-    - cardano-ledger-binary
     - cardano-ledger-conway
     - cardano-ledger-core
     - cardano-ledger-dijkstra

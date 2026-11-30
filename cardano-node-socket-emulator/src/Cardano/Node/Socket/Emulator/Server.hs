@@ -62,7 +62,7 @@ import Control.Concurrent
     newMVar,
     readMVar,
   )
-import Control.Concurrent.Async (async, wait)
+import Control.Concurrent.Async (wait)
 import Control.Concurrent.STM
   ( STM,
     TChan,

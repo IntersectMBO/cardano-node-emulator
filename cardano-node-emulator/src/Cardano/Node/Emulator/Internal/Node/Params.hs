@@ -48,7 +48,6 @@ import Cardano.Ledger.Alonzo.Transition (alonzoInjectCostModels)
 import Cardano.Ledger.Api.PParams qualified as C
 import Cardano.Ledger.Api.Transition qualified as C
 import Cardano.Ledger.BaseTypes (ProtVer (ProtVer), boundRational, unNonZero)
-import Cardano.Ledger.Conway.Genesis qualified as C
 import Cardano.Ledger.Conway.PParams qualified as C
 import Cardano.Ledger.Core (eraProtVerLow)
 import Cardano.Ledger.Dijkstra (DijkstraEra)

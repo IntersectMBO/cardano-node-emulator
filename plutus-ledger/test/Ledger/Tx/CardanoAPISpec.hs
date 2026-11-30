@@ -93,7 +93,7 @@ cardanoValueRoundTrip = property $ do
 -- | The round trips that every Plutus version must satisfy, for the types
 -- that the version defines.
 versioned ::
-  (Show txId, Eq txId, Show txOutRef, Eq txOutRef, Show address, Eq address) =>
+  (Show txId, Show txOutRef) =>
   String ->
   (C.TxId -> txId) ->
   (txId -> Either ToCardanoError C.TxId) ->

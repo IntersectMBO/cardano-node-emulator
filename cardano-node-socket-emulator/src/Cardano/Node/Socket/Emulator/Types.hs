@@ -383,7 +383,7 @@ toCardanoBlock ::
 toCardanoBlock Ouroboros.TipGenesis _ = error "toCardanoBlock: TipGenesis not supported"
 toCardanoBlock (Ouroboros.Tip curSlotNo _ curBlockNo) block = do
   prevHash <- generate (arbitrary :: Gen HashHeader)
-  let allPoolKeys = snd $ head $ coreNodeKeys defaultConstants
+  let allPoolKeys = maybe (error "no core node keys") snd $ listToMaybe $ coreNodeKeys defaultConstants
       kesPeriod = 1
       keyRegKesPeriod = 1
       ocert = mkOCert allPoolKeys 1 (KESPeriod kesPeriod)

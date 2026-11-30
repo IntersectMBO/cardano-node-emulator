@@ -76,7 +76,7 @@ library
       ImportQualifiedPost
       MultiParamTypeClasses
       ScopedTypeVariables
-  ghc-options: -Wall -Wnoncanonical-monad-instances -Wno-unused-packages -Wincomplete-uni-patterns -Wincomplete-record-updates -Wredundant-constraints -Widentities -fobject-code -fno-ignore-interface-pragmas -fno-omit-interface-pragmas -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors -fprint-potential-instances
+  ghc-options: -Wall -Wno-deprecations -Wnoncanonical-monad-instances -Wno-unused-packages -Wincomplete-uni-patterns -Wincomplete-record-updates -Wredundant-constraints -Widentities -fobject-code -fno-ignore-interface-pragmas -fno-omit-interface-pragmas -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors -fprint-potential-instances
   build-depends:
       aeson
     , base >=4.9 && <5
@@ -138,7 +138,7 @@ test-suite plutus-ledger-test
       MultiParamTypeClasses
       ScopedTypeVariables
       ImportQualifiedPost
-  ghc-options: -Wall -Wnoncanonical-monad-instances -Wno-unused-packages -Wincomplete-uni-patterns -Wincomplete-record-updates -Wredundant-constraints -Widentities -fobject-code -fno-ignore-interface-pragmas -fno-omit-interface-pragmas -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors
+  ghc-options: -Wall -Wno-deprecations -Wnoncanonical-monad-instances -Wno-unused-packages -Wincomplete-uni-patterns -Wincomplete-record-updates -Wredundant-constraints -Widentities -fobject-code -fno-ignore-interface-pragmas -fno-omit-interface-pragmas -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors
   build-depends:
       aeson
     , base >=4.9 && <5

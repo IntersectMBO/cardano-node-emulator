@@ -14,8 +14,10 @@ default-extensions:
   - ImportQualifiedPost
   - MultiParamTypeClasses
   - ScopedTypeVariables
+# Deprecated cardano-api TxBody/StakeCredential APIs: migration to Cardano.Api.Experimental is deferred.
 ghc-options:
   -Wall
+  -Wno-deprecations
   -Wnoncanonical-monad-instances
   -Wno-unused-packages
   -Wincomplete-uni-patterns

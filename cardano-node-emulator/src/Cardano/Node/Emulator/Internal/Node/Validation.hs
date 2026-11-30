@@ -61,7 +61,6 @@ import Data.Map qualified as Map
 import Data.Text qualified as Text
 import Ledger.Blockchain qualified as P.Ledger
 import Ledger.Index qualified as P.Ledger
-import Ledger.Index.Internal qualified as P.Ledger
 import Ledger.Tx qualified as P.Ledger
 import Ledger.Tx.CardanoAPI qualified as P.Ledger
 import PlutusLedgerApi.V1 qualified as PV1

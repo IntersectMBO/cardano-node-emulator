@@ -80,7 +80,7 @@ import Control.Monad (guard, replicateM)
 import Data.Bifunctor (Bifunctor (first))
 import Data.ByteString qualified as BS
 import Data.Default (Default (def), def)
-import Data.Foldable (fold, foldl')
+import Data.Foldable (fold)
 import Data.Function ((&))
 import Data.Functor (($>))
 import Data.List (sort)
@@ -97,7 +97,6 @@ import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Ledger.Address (PaymentPrivateKey (unPaymentPrivateKey), PaymentPubKey, toWitness)
-import Ledger.Blockchain
 import Ledger.CardanoWallet qualified as CW
 import Ledger.Crypto (Passphrase (Passphrase))
 import Ledger.Index
@@ -108,7 +107,7 @@ import Ledger.Index
     minLovelaceTxOutEstimated,
   )
 import Ledger.Scripts qualified as Script
-import Ledger.Slot
+import Ledger.Slot (Slot (..), SlotRange)
 import Ledger.Tx
   ( CardanoTx (CardanoEmulatorEraTx),
     TxOut,

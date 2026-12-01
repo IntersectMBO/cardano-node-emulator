@@ -31,7 +31,7 @@ import Plutus.Script.Utils.V4.Typed
     mkMultiPurposeScript,
   )
 import PlutusCore.Evaluation.Machine.ExBudgetingDefaults (defaultCekParametersForTesting)
-import PlutusCore.Version (plcVersion110)
+import PlutusCore.Version (plcVersion120)
 import PlutusLedgerApi.V3.MintValue (MintValue (UnsafeMintValue))
 import PlutusLedgerApi.V4
   ( Address (Address),
@@ -538,4 +538,4 @@ evaluateCode code =
     . Cek._progTerm
     . getPlcNoAnn
     . unsafeApplyCode code
-    . liftCode plcVersion110
+    . liftCode plcVersion120

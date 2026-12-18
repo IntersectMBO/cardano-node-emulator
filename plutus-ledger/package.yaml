@@ -25,23 +25,28 @@ ghc-options:
   -fobject-code
   -fno-ignore-interface-pragmas
   -fno-omit-interface-pragmas
-  -fplugin-opt PlutusTx.Plugin:target-version=1.1.0
-  -fplugin-opt PlutusTx.Plugin:defer-errors
+  -fplugin-opt Plinth.Plugin:target-version=1.1.0
+  -fplugin-opt Plinth.Plugin:defer-errors
 
 library:
   source-dirs: src
   dependencies:
     - plutus-script-utils ^>=2.0.1
-    - cardano-api == 10.18.1.0
+    - cardano-api == 11.12.0.0
     - cardano-binary
+    - cardano-ledger-binary
     - cardano-crypto
+    - cardano-crypto-class
+    - cardano-ledger-allegra
     - cardano-ledger-alonzo
+    - cardano-ledger-babbage
+    - cardano-ledger-mary
     - cardano-ledger-byron
     - cardano-ledger-conway
     - cardano-ledger-core
     - cardano-ledger-shelley
+    - cardano-ledger-dijkstra
     - data-default
-    - iohk-monitoring
     - plutus-core
     - plutus-ledger-api
     - plutus-tx
@@ -52,15 +57,16 @@ library:
     - bytestring
     - cborg
     - containers
-    - cryptonite >=0.25
+    - crypton
     - hashable
     - http-api-data
     - lens
-    - memory
+    - ram
     - mtl
     - newtype-generics
     - ordered-containers
     - prettyprinter
+    - random
     - scientific
     - serialise
     - servant
@@ -70,7 +76,7 @@ library:
   ghc-options:
     -fprint-potential-instances
   when:
-    - condition: "impl(ghc <9.6) || impl(ghc >=9.7)"
+    - condition: "impl(ghc <9.6) || (impl(ghc >=9.7) && impl(ghc <9.12)) || impl(ghc >=9.13)"
       buildable: false
 
 tests:
@@ -82,7 +88,7 @@ tests:
     dependencies:
       - plutus-ledger
       - plutus-script-utils
-      - cardano-api == 10.18.1.0
+      - cardano-api == 11.12.0.0
       - cardano-api:gen
       - plutus-ledger-api
       - plutus-tx
@@ -94,5 +100,5 @@ tests:
       - tasty-hedgehog
       - tasty-hunit
     when:
-      - condition: "impl(ghc <9.6) || impl(ghc >=9.7)"
+      - condition: "impl(ghc <9.6) || (impl(ghc >=9.7) && impl(ghc <9.12)) || impl(ghc >=9.13)"
         buildable: false

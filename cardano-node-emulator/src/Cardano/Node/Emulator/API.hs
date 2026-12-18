@@ -14,10 +14,8 @@ module Cardano.Node.Emulator.API
 
     -- * Querying the blockchain
     utxosAt,
-    utxosAtPlutus,
     utxoAtTxIn,
     utxosAtTxIns,
-    utxoAtTxOutRef,
     fundsAt,
     lookupDatum,
     getMemPoolEnv,
@@ -69,7 +67,8 @@ import Cardano.Node.Emulator.Internal.API
     processBlock,
   )
 import Cardano.Node.Emulator.Internal.Node
-  ( EmulatorParams (pConfig, pSlotConfig),
+  ( EmulatorEra,
+    EmulatorParams (pConfig, pSlotConfig),
     posixTimeToEnclosingSlot,
     slotToBeginPOSIXTime,
     slotToEndPOSIXTime,
@@ -99,18 +98,11 @@ import Control.Monad (void)
 import Data.Aeson (ToJSON (toJSON))
 import Data.Map (Map)
 import Data.Map qualified as Map
-import Ledger
-  ( CardanoAddress,
-    Datum,
-    DatumHash,
-    DecoratedTxOut,
-    POSIXTime,
-    Slot,
-    TxOutRef,
-    UtxoIndex,
-  )
+import Ledger.Address (LedgerAddress)
 import Ledger.AddressMap qualified as AM
+import Ledger.Index (UtxoIndex)
 import Ledger.Index qualified as Index
+import Ledger.Slot (Slot)
 import Ledger.Tx
   ( CardanoTx,
     TxOut,
@@ -118,14 +110,11 @@ import Ledger.Tx
     cardanoTxOutValue,
     getCardanoTxData,
     toCtxUTxOTxOut,
-    toDecoratedTxOut,
   )
 import Ledger.Tx.CardanoAPI
-  ( EmulatorEra,
-    fromCardanoTxIn,
-    fromPlutusIndex,
-    toCardanoTxIn,
+  ( fromPlutusIndex,
   )
+import PlutusLedgerApi.V1 (Datum, DatumHash, POSIXTime)
 import Polysemy (Members, Sem)
 import Polysemy.Reader (ask, asks)
 import Polysemy.State (get, gets)
@@ -134,7 +123,7 @@ import Polysemy.Writer (tell)
 emptyEmulatorState :: EmulatorParams -> EmulatorState
 emptyEmulatorState params = EmulatorState (E.emptyChainState params) mempty mempty
 
-emptyEmulatorStateWithInitialDist :: EmulatorParams -> Map CardanoAddress C.Value -> EmulatorState
+emptyEmulatorStateWithInitialDist :: EmulatorParams -> Map LedgerAddress C.Value -> EmulatorState
 emptyEmulatorStateWithInitialDist params initialDist =
   let tx = Index.createGenesisTransaction initialDist
       vtx = unsafeMakeValid tx
@@ -190,19 +179,10 @@ awaitTime t = do
   awaitSlot (posixTimeToEnclosingSlot slotConfig t + 1)
 
 -- | Query the unspent transaction outputs at the given address.
-utxosAt :: (Members ConcreteEmulatorEffs effs) => CardanoAddress -> Sem effs UtxoIndex
+utxosAt :: (Members ConcreteEmulatorEffs effs) => LedgerAddress -> Sem effs UtxoIndex
 utxosAt addr = do
   es <- get
   pure $ C.UTxO $ Map.map (toCtxUTxOTxOut . snd) $ es ^. esAddressMap . AM.fundsAt addr
-
--- | Query the unspent transaction outputs at the given address (using Plutus types).
-utxosAtPlutus :: (Members ConcreteEmulatorEffs effs) => CardanoAddress -> Sem effs (Map TxOutRef DecoratedTxOut)
-utxosAtPlutus addr = do
-  es <- get
-  pure $
-    Map.mapKeys fromCardanoTxIn $
-      Map.mapMaybe (toDecoratedTxOut . snd) $
-        es ^. esAddressMap . AM.fundsAt addr
 
 -- | Query the unspent transaction outputs at the given transaction inputs.
 utxosAtTxIns :: (Members ConcreteEmulatorEffs effs, Foldable f) => f C.TxIn -> Sem effs UtxoIndex
@@ -214,16 +194,8 @@ utxosAtTxIns txIns = do
 utxoAtTxIn :: (Members ConcreteEmulatorEffs effs) => C.TxIn -> Sem effs (Maybe TxOut)
 utxoAtTxIn txIn = gets $ Index.lookup txIn . view (esChainState . E.index)
 
--- | Resolve the transaction output reference (using Plutus types).
-utxoAtTxOutRef :: (Members ConcreteEmulatorEffs effs) => TxOutRef -> Sem effs (Maybe DecoratedTxOut)
-utxoAtTxOutRef ref = either (const $ pure Nothing) findTxOut (toCardanoTxIn ref)
-  where
-    findTxOut txIn = do
-      mTxOut <- utxoAtTxIn txIn
-      pure $ mTxOut >>= toDecoratedTxOut
-
 -- | Query the total value of the unspent transaction outputs at the given address.
-fundsAt :: (Members ConcreteEmulatorEffs effs) => CardanoAddress -> Sem effs C.Value
+fundsAt :: (Members ConcreteEmulatorEffs effs) => LedgerAddress -> Sem effs C.Value
 fundsAt addr = foldMap cardanoTxOutValue . C.unUTxO <$> utxosAt addr
 
 -- | Resolve a datum hash to an actual datum, if known.

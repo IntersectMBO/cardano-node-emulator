@@ -13,9 +13,11 @@ import Control.Lens.TH (makePrisms)
 import Data.Aeson (Value)
 import Data.Map qualified as Map
 import GHC.Generics (Generic)
-import Ledger (CardanoAddress, CardanoTx, getCardanoTxId, toPlutusAddress)
+import Ledger.Address (LedgerAddress)
 import Ledger.Index (UtxoIndex, ValidationError, ValidationPhase)
+import Ledger.Tx (CardanoTx, getCardanoTxId)
 import Ledger.Tx.CardanoAPI (CardanoBuildTx)
+import Ledger.V1.Address (toPlutusAddress)
 import Prettyprinter (Pretty (pretty), colon, hang, viaShow, vsep, (<+>))
 
 data EmulatorMsg
@@ -33,7 +35,7 @@ instance Pretty EmulatorMsg where
 data TxBalanceMsg
   = BalancingUnbalancedTx CardanoBuildTx UtxoIndex
   | -- | Stores the wallet address for fees
-    FinishedBalancing CardanoTx CardanoAddress
+    FinishedBalancing CardanoTx LedgerAddress
   | SigningTx CardanoTx
   | SubmittingTx CardanoTx
   | -- | The amount of collateral stored in the transaction.

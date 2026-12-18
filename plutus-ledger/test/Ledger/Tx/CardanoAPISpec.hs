@@ -21,16 +21,20 @@ import Hedgehog (Gen, Property, forAll, property, tripping, (===))
 import Hedgehog qualified
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Ledger (toPlutusAddress)
 import Ledger.Tx.CardanoAPI
-  ( fromCardanoAssetName,
-    fromCardanoTxId,
+  ( ToCardanoError,
+    fromCardanoAssetName,
     fromCardanoValue,
-    toCardanoAddressInEra,
     toCardanoAssetName,
-    toCardanoTxId,
     toCardanoValue,
   )
+import Ledger.V1.Address qualified as V1
+import Ledger.V1.CardanoAPI qualified as V1
+import Ledger.V2.CardanoAPI qualified as V2
+import Ledger.V3.Address qualified as V3
+import Ledger.V3.CardanoAPI qualified as V3
+import Ledger.V4.Address qualified as V4
+import Ledger.V4.CardanoAPI qualified as V4
 import Ledger.Value.CardanoAPI (combine, valueGeq)
 import PlutusTx.Lattice ((\/))
 import Test.Gen.Cardano.Api.Typed (genAssetName, genTxId)
@@ -45,19 +49,26 @@ tests =
     [ testGroup
         "Ledger.Tx.CardanoAPI"
         [ testPropertyNamed
-            "Cardano Address -> Plutus Address roundtrip"
-            "addressRoundTripSpec"
-            addressRoundTripSpec,
-          testPropertyNamed
             "TokenName <- Cardano AssetName roundtrip"
             "cardanoAssetNameRoundTrip"
             cardanoAssetNameRoundTrip,
           testPropertyNamed
             "Plutus Value <- Cardano Value roundtrip"
             "cardanoValueRoundTrip"
-            cardanoValueRoundTrip,
-          testPropertyNamed "TxId round trip" "cardanoValueRoundTrip" cardanoTxIdRoundTrip
+            cardanoValueRoundTrip
         ],
+      testGroup
+        "Ledger.V1.CardanoAPI"
+        (versioned "V1" V1.fromCardanoTxId V1.toCardanoTxId V1.fromCardanoTxIn V1.toCardanoTxIn V1.toPlutusAddress V1.toCardanoAddressInEra),
+      testGroup
+        "Ledger.V2.CardanoAPI"
+        (versioned "V2" V2.fromCardanoTxId V2.toCardanoTxId V2.fromCardanoTxIn V2.toCardanoTxIn V1.toPlutusAddress V1.toCardanoAddressInEra),
+      testGroup
+        "Ledger.V3.CardanoAPI"
+        (versioned "V3" V3.fromCardanoTxId V3.toCardanoTxId V3.fromCardanoTxIn V3.toCardanoTxIn V3.toPlutusAddress V3.toCardanoAddressInEra),
+      testGroup
+        "Ledger.V4.CardanoAPI"
+        (versioned "V4" V4.fromCardanoTxId V4.toCardanoTxId V4.fromCardanoTxIn V4.toCardanoTxIn V4.toPlutusAddress V4.toCardanoAddressInEra),
       testGroup
         "Ledger.Value.CardanoAPI"
         [ testPropertyNamed "combineLeftId" "combineLeftId" combineLeftId,
@@ -67,7 +78,7 @@ tests =
     ]
 
 genValueDefault :: Gen C.Value
-genValueDefault = C.fromMaryValue <$> Gen.genValueDefault C.MaryEraOnwardsConway
+genValueDefault = C.fromMaryValue <$> Gen.genValueDefault C.MaryEraOnwardsDijkstra
 
 cardanoAssetNameRoundTrip :: Property
 cardanoAssetNameRoundTrip = property $ do
@@ -79,27 +90,38 @@ cardanoValueRoundTrip = property $ do
   value <- forAll genValueDefault
   tripping value fromCardanoValue toCardanoValue
 
-cardanoTxIdRoundTrip :: Property
-cardanoTxIdRoundTrip = property $ do
-  txId <- forAll genTxId
-  tripping txId fromCardanoTxId toCardanoTxId
-
--- | From a cardano address, we should be able to convert it to a plutus address,
--- back to the same initial cardano address.
-addressRoundTripSpec :: Property
-addressRoundTripSpec = property $ do
-  networkId <- forAll genNetworkId
-  shelleyAddr <-
-    C.shelleyAddressInEra C.shelleyBasedEra
-      <$> forAll
-        ( makeShelleyAddress networkId
-            <$> genPaymentCredential
-            <*> genStakeAddressReference
-        )
-  let plutusAddr = toPlutusAddress shelleyAddr
-  case toCardanoAddressInEra networkId plutusAddr of
-    Left _ -> Hedgehog.assert False
-    Right cAddr -> cAddr === shelleyAddr
+-- | The round trips that every Plutus version must satisfy, for the types
+-- that the version defines.
+versioned ::
+  (Show txId, Show txOutRef) =>
+  String ->
+  (C.TxId -> txId) ->
+  (txId -> Either ToCardanoError C.TxId) ->
+  (C.TxIn -> txOutRef) ->
+  (txOutRef -> Either ToCardanoError C.TxIn) ->
+  (C.AddressInEra C.DijkstraEra -> address) ->
+  (C.NetworkId -> address -> Either ToCardanoError (C.AddressInEra C.DijkstraEra)) ->
+  [TestTree]
+versioned v fromId toId fromIn toIn fromAddr toAddr =
+  [ testPropertyNamed (v <> " TxId round trip") "txIdRoundTrip" $ property $ do
+      txId <- forAll genTxId
+      tripping txId fromId toId,
+    testPropertyNamed (v <> " TxIn round trip") "txInRoundTrip" $ property $ do
+      txIn <- forAll Gen.genTxIn
+      tripping txIn fromIn toIn,
+    testPropertyNamed (v <> " Cardano Address -> Plutus Address roundtrip") "addressRoundTrip" $ property $ do
+      networkId <- forAll genNetworkId
+      shelleyAddr <-
+        C.shelleyAddressInEra C.shelleyBasedEra
+          <$> forAll
+            ( makeShelleyAddress networkId
+                <$> genPaymentCredential
+                <*> genStakeAddressReference
+            )
+      case toAddr networkId (fromAddr shelleyAddr) of
+        Left _ -> Hedgehog.assert False
+        Right cAddr -> cAddr === shelleyAddr
+  ]
 
 -- Copied from Gen.Cardano.Api.Typed, because it's not exported.
 genPaymentCredential :: Gen PaymentCredential

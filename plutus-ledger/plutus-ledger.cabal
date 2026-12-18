@@ -15,41 +15,53 @@ library
   exposed-modules:
       Data.Aeson.Extras
       Data.Time.Units.Extra
-      Ledger
       Ledger.Address
       Ledger.Address.Orphans
       Ledger.AddressMap
       Ledger.Blockchain
       Ledger.Builtins.Orphans
+      Ledger.CardanoPool
       Ledger.CardanoWallet
+      Ledger.Common
       Ledger.Credential.Orphans
       Ledger.Crypto
       Ledger.Crypto.Orphans
       Ledger.Data.CardanoAPI
-      Ledger.DCert.Orphans
       Ledger.Index
       Ledger.Index.Internal
       Ledger.Orphans
       Ledger.Scripts
       Ledger.Scripts.Orphans
-      Ledger.Scripts.V1
-      Ledger.Scripts.V2
-      Ledger.Scripts.V3
       Ledger.Slot
-      Ledger.Test
       Ledger.Tx
       Ledger.Tx.CardanoAPI
+      Ledger.Tx.CardanoAPI.Error
       Ledger.Tx.CardanoAPI.Internal
       Ledger.Tx.Internal
       Ledger.Tx.Orphans
-      Ledger.Tx.Orphans.V1
-      Ledger.Tx.Orphans.V2
       Ledger.Tx.Orphans.V3
-      Ledger.Typed.Scripts
-      Ledger.Typed.Scripts.Orphans
-      Ledger.Typed.Scripts.V1
-      Ledger.Typed.Scripts.V2
-      Ledger.Typed.Scripts.V3
+      Ledger.V1
+      Ledger.V1.Address
+      Ledger.V1.CardanoAPI
+      Ledger.V1.Orphans
+      Ledger.V1.Scripts
+      Ledger.V1.Typed
+      Ledger.V2
+      Ledger.V2.Address
+      Ledger.V2.CardanoAPI
+      Ledger.V2.Orphans
+      Ledger.V2.Scripts
+      Ledger.V2.Typed
+      Ledger.V3
+      Ledger.V3.Address
+      Ledger.V3.CardanoAPI
+      Ledger.V3.Scripts
+      Ledger.V3.Typed
+      Ledger.V4
+      Ledger.V4.Address
+      Ledger.V4.CardanoAPI
+      Ledger.V4.Scripts
+      Ledger.V4.Typed
       Ledger.Value.CardanoAPI
       Ledger.Value.Orphans
   other-modules:
@@ -64,29 +76,33 @@ library
       ImportQualifiedPost
       MultiParamTypeClasses
       ScopedTypeVariables
-  ghc-options: -Wall -Wnoncanonical-monad-instances -Wno-unused-packages -Wincomplete-uni-patterns -Wincomplete-record-updates -Wredundant-constraints -Widentities -fobject-code -fno-ignore-interface-pragmas -fno-omit-interface-pragmas -fplugin-opt PlutusTx.Plugin:target-version=1.1.0 -fplugin-opt PlutusTx.Plugin:defer-errors -fprint-potential-instances
+  ghc-options: -Wall -Wnoncanonical-monad-instances -Wno-unused-packages -Wincomplete-uni-patterns -Wincomplete-record-updates -Wredundant-constraints -Widentities -fobject-code -fno-ignore-interface-pragmas -fno-omit-interface-pragmas -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors -fprint-potential-instances
   build-depends:
       aeson
     , base >=4.9 && <5
     , base16-bytestring
     , bytestring
-    , cardano-api ==10.18.1.0
+    , cardano-api ==11.12.0.0
     , cardano-binary
     , cardano-crypto
+    , cardano-crypto-class
+    , cardano-ledger-allegra
     , cardano-ledger-alonzo
+    , cardano-ledger-babbage
+    , cardano-ledger-binary
     , cardano-ledger-byron
     , cardano-ledger-conway
     , cardano-ledger-core
+    , cardano-ledger-dijkstra
+    , cardano-ledger-mary
     , cardano-ledger-shelley
     , cborg
     , containers
-    , cryptonite >=0.25
+    , crypton
     , data-default
     , hashable
     , http-api-data
-    , iohk-monitoring
     , lens
-    , memory
     , mtl
     , newtype-generics
     , ordered-containers
@@ -96,6 +112,8 @@ library
     , plutus-tx
     , plutus-tx-plugin
     , prettyprinter
+    , ram
+    , random
     , scientific
     , serialise
     , servant
@@ -103,7 +121,7 @@ library
     , time-units
     , vector
   default-language: Haskell2010
-  if impl(ghc <9.6) || impl(ghc >=9.7)
+  if impl(ghc <9.6) || (impl(ghc >=9.7) && impl(ghc <9.12)) || impl(ghc >=9.13)
     buildable: False
 
 test-suite plutus-ledger-test
@@ -123,12 +141,12 @@ test-suite plutus-ledger-test
       MultiParamTypeClasses
       ScopedTypeVariables
       ImportQualifiedPost
-  ghc-options: -Wall -Wnoncanonical-monad-instances -Wno-unused-packages -Wincomplete-uni-patterns -Wincomplete-record-updates -Wredundant-constraints -Widentities -fobject-code -fno-ignore-interface-pragmas -fno-omit-interface-pragmas -fplugin-opt PlutusTx.Plugin:target-version=1.1.0 -fplugin-opt PlutusTx.Plugin:defer-errors
+  ghc-options: -Wall -Wnoncanonical-monad-instances -Wno-unused-packages -Wincomplete-uni-patterns -Wincomplete-record-updates -Wredundant-constraints -Widentities -fobject-code -fno-ignore-interface-pragmas -fno-omit-interface-pragmas -fplugin-opt Plinth.Plugin:target-version=1.1.0 -fplugin-opt Plinth.Plugin:defer-errors
   build-depends:
       aeson
     , base >=4.9 && <5
     , bytestring
-    , cardano-api ==10.18.1.0
+    , cardano-api ==11.12.0.0
     , cardano-api:gen
     , hedgehog
     , plutus-ledger
@@ -139,5 +157,5 @@ test-suite plutus-ledger-test
     , tasty-hedgehog
     , tasty-hunit
   default-language: Haskell2010
-  if impl(ghc <9.6) || impl(ghc >=9.7)
+  if impl(ghc <9.6) || (impl(ghc >=9.7) && impl(ghc <9.12)) || impl(ghc >=9.13)
     buildable: False

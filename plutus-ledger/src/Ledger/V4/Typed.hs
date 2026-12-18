@@ -2,10 +2,10 @@
 {-# LANGUAGE TypeApplications #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
-module Ledger.Typed.Scripts.V3 () where
+module Ledger.V4.Typed () where
 
 import Ledger.Scripts ()
-import Plutus.Script.Utils.Address (ToAddress (toAddress), ToCredential (toCredential))
+import Plutus.Script.Utils.Credential (ToCredential (toCredential))
 import Plutus.Script.Utils.Scripts
   ( Script,
     ToMintingPolicyHash (toMintingPolicyHash),
@@ -14,8 +14,10 @@ import Plutus.Script.Utils.Scripts
     ToValidatorHash (toValidatorHash),
     ToVersioned (toVersioned),
   )
-import Plutus.Script.Utils.V3.Typed (MultiPurposeScript)
-import PlutusLedgerApi.V3 (Address (Address), Credential (ScriptCredential))
+import Plutus.Script.Utils.V4.Address (ToAddress (toAddress))
+import Plutus.Script.Utils.V4.Typed (MultiPurposeScript)
+import PlutusLedgerApi.V3 (Credential (ScriptCredential))
+import PlutusLedgerApi.V4 (Address (Address))
 
 instance Show MultiPurposeScript where
   show = ("Multi-purpose script #" <>) . show . toScriptHash

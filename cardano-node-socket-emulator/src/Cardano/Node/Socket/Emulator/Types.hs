@@ -22,7 +22,12 @@ import Cardano.Api (Value)
 import Cardano.Chain.Slotting (EpochSlots (..))
 import Cardano.Ledger.Block qualified as CL
 import Cardano.Ledger.Core qualified as CL
-import Cardano.Ledger.Shelley.API (Nonce (NeutralNonce), extractTx, unsafeMakeValidated)
+import Cardano.Ledger.Shelley.API (Nonce (NeutralNonce))
+import Cardano.Network.NodeToClient
+  ( LocalAddress,
+    NodeToClientVersion (..),
+    NodeToClientVersionData (..),
+  )
 import Cardano.Node.Emulator.API
   ( EmulatorError,
     EmulatorLogs,
@@ -34,7 +39,8 @@ import Cardano.Node.Emulator.API
 import Cardano.Node.Emulator.Internal.Node.Chain qualified as EC
 import Cardano.Node.Emulator.Internal.Node.Params (EmulatorParams)
 import Cardano.Node.Emulator.Internal.Node.Validation (getSlot)
-import Cardano.Protocol.TPraos.BHeader
+import Cardano.Protocol.Praos.BlockHeader qualified as Praos
+import Cardano.Protocol.TPraos.BlockHeader
 import Cardano.Protocol.TPraos.OCert (KESPeriod (..))
 import Codec.Serialise (DeserialiseFailure)
 import Codec.Serialise qualified as CBOR
@@ -64,10 +70,11 @@ import Data.Time.Units (Millisecond)
 import Data.Time.Units.Extra ()
 import Data.Void (Void)
 import GHC.Generics (Generic)
-import Ledger (Block, CardanoTx, OnChainTx (..))
-import Ledger.Address (CardanoAddress)
+import Ledger.Address (LedgerAddress)
+import Ledger.Blockchain (Block, OnChainTx (..))
 import Ledger.CardanoWallet
-import Ledger.Test (testNetworkMagic)
+import Ledger.Common (testNetworkMagic)
+import Ledger.Tx (CardanoTx)
 import Network.Mux.Types
 import Network.TypedProtocol.Codec.CBOR (Codec)
 import Network.TypedProtocol.Stateful.Codec qualified as TP (Codec)
@@ -88,17 +95,11 @@ import Ouroboros.Consensus.Node.NetworkProtocolVersion
   ( BlockNodeToClientVersion,
     supportedNodeToClientVersions,
   )
-import Ouroboros.Consensus.Protocol.Praos.Header qualified as Praos
 import Ouroboros.Consensus.Shelley.Eras (StandardCrypto)
 import Ouroboros.Consensus.Shelley.Ledger qualified as Shelley
 import Ouroboros.Network.Block (Point)
 import Ouroboros.Network.Block qualified as Ouroboros
 import Ouroboros.Network.Mux
-import Ouroboros.Network.NodeToClient
-  ( LocalAddress,
-    NodeToClientVersion (..),
-    NodeToClientVersionData (..),
-  )
 import Ouroboros.Network.Protocol.ChainSync.Type qualified as ChainSync
 import Ouroboros.Network.Protocol.LocalStateQuery.Type qualified as StateQuery
 import Ouroboros.Network.Protocol.LocalTxSubmission.Type qualified as TxSubmission
@@ -151,7 +152,9 @@ data NodeServerConfig = NodeServerConfig
     -- | Path to a JSON file containing the Alonzo genesis parameters
     nscAlonzoGenesisPath :: Maybe FilePath,
     -- | Path to a JSON file containing the Conway genesis parameters
-    nscConwayGenesisPath :: Maybe FilePath
+    nscConwayGenesisPath :: Maybe FilePath,
+    -- | Path to a JSON file containing the Dijkstra genesis parameters
+    nscDijkstraGenesisPath :: Maybe FilePath
   }
   deriving stock (Show, Eq, Generic)
   deriving anyclass (FromJSON, ToJSON)
@@ -174,7 +177,8 @@ defaultNodeServerConfig =
       nscSocketPath = "/tmp/node-server.sock",
       nscShelleyGenesisPath = Nothing,
       nscAlonzoGenesisPath = Nothing,
-      nscConwayGenesisPath = Nothing
+      nscConwayGenesisPath = Nothing,
+      nscDijkstraGenesisPath = Nothing
     }
 
 instance Default NodeServerConfig where
@@ -210,7 +214,7 @@ fromEmulatorChainState state = do
       }
 
 -- | 'ChainState' with initial values
-initialChainState :: (MonadIO m) => EmulatorParams -> Map.Map CardanoAddress Value -> m SocketEmulatorState
+initialChainState :: (MonadIO m) => EmulatorParams -> Map.Map LedgerAddress Value -> m SocketEmulatorState
 initialChainState params = fromEmulatorChainState . emptyEmulatorStateWithInitialDist params
 
 getChannel :: (MonadIO m) => MVar AppState -> m (TChan Block)
@@ -289,7 +293,7 @@ blockId =
 
 -- | Protocol versions
 nodeToClientVersion :: NodeToClientVersion
-nodeToClientVersion = NodeToClientV_16
+nodeToClientVersion = NodeToClientV_23
 
 -- | A temporary definition of the protocol version. This will be moved as an
 -- argument to the client connection function in a future PR (the network magic
@@ -329,6 +333,7 @@ codecConfig :: CodecConfig (CardanoBlock StandardCrypto)
 codecConfig =
   CardanoCodecConfig
     (Byron.ByronCodecConfig epochSlots)
+    Shelley.ShelleyCodecConfig
     Shelley.ShelleyCodecConfig
     Shelley.ShelleyCodecConfig
     Shelley.ShelleyCodecConfig
@@ -378,11 +383,11 @@ toCardanoBlock ::
 toCardanoBlock Ouroboros.TipGenesis _ = error "toCardanoBlock: TipGenesis not supported"
 toCardanoBlock (Ouroboros.Tip curSlotNo _ curBlockNo) block = do
   prevHash <- generate (arbitrary :: Gen HashHeader)
-  let allPoolKeys = snd $ head $ coreNodeKeys defaultConstants
+  let allPoolKeys = maybe (error "no core node keys") snd $ listToMaybe $ coreNodeKeys defaultConstants
       kesPeriod = 1
       keyRegKesPeriod = 1
       ocert = mkOCert allPoolKeys 1 (KESPeriod kesPeriod)
-      txs = extractTx . getOnChainTx <$> block
+      txs = getOnChainTx <$> block
       CL.Block hdr1 bdy =
         mkBlock
           prevHash
@@ -410,8 +415,8 @@ toCardanoBlock (Ouroboros.Tip curSlotNo _ curBlockNo) block = do
                 Praos.hbProtVer = bprotver bhBody
               }
           hSig = coerce bhSig
-  pure $ OC.BlockConway $ Shelley.mkShelleyBlock $ CL.Block (translateHeader hdr1) bdy
+  pure $ OC.BlockDijkstra $ Shelley.mkShelleyBlock $ CL.Block (translateHeader hdr1) bdy
 
 fromCardanoBlock :: CardanoBlock StandardCrypto -> Block
-fromCardanoBlock (OC.BlockConway (Shelley.ShelleyBlock (CL.Block _ txSeq) _)) = map (OnChainTx . unsafeMakeValidated) . toList $ CL.fromTxSeq txSeq
+fromCardanoBlock (OC.BlockDijkstra (Shelley.ShelleyBlock (CL.Block _ bdy) _)) = map OnChainTx . toList $ bdy ^. CL.txSeqBlockBodyL
 fromCardanoBlock _ = []

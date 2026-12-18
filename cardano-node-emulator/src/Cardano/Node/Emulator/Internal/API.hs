@@ -43,17 +43,13 @@ import Control.Lens (makeLenses, (&))
 import Data.Map (Map)
 import Data.Sequence (Seq)
 import GHC.Exception (Exception)
-import Ledger
-  ( Datum,
-    DatumHash,
-    ToCardanoError,
-    ValidationErrorInPhase,
-    eitherTx,
-    getCardanoTxData,
-  )
 import Ledger.AddressMap qualified as AM
-import Ledger.Blockchain (Block)
+import Ledger.Blockchain (Block, eitherTx)
+import Ledger.Index (ValidationErrorInPhase)
 import Ledger.Slot (Slot)
+import Ledger.Tx (getCardanoTxData)
+import Ledger.Tx.CardanoAPI (ToCardanoError)
+import PlutusLedgerApi.V1 (Datum, DatumHash)
 import Polysemy (InterpreterFor, Member, Members, Sem, insertAt, interpret, run)
 import Polysemy.Error (Error)
 import Polysemy.Reader (Reader, ask)

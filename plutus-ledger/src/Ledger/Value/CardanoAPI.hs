@@ -44,7 +44,7 @@ import Data.Maybe (isJust)
 import Data.Monoid (All (All, getAll))
 import Data.Ratio (denominator, numerator)
 import GHC.Exts
-import Ledger.Scripts (MintingPolicy (..), Versioned (..), hashVersionedScript)
+import Ledger.Scripts (hashVersionedScript)
 import Ledger.Tx.CardanoAPI.Internal
   ( adaToCardanoValue,
     fromCardanoAssetId,
@@ -52,6 +52,7 @@ import Ledger.Tx.CardanoAPI.Internal
     toCardanoAssetId,
     toCardanoValue,
   )
+import Plutus.Script.Utils.Scripts (MintingPolicy (..), Versioned (..))
 import PlutusTx.Lattice (JoinSemiLattice (..))
 
 lovelaceToValue :: Coin -> C.Value

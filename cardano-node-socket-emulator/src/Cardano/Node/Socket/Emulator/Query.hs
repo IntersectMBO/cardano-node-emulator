@@ -36,7 +36,7 @@ import Ouroboros.Consensus.HardFork.Combinator (QueryHardFork (..))
 import Ouroboros.Consensus.HardFork.Combinator qualified as Consensus
 import Ouroboros.Consensus.Ledger.Query (Query (..))
 import Ouroboros.Consensus.Protocol.Praos (Praos)
-import Ouroboros.Consensus.Shelley.Eras (ConwayEra, StandardCrypto)
+import Ouroboros.Consensus.Shelley.Eras (DijkstraEra, StandardCrypto)
 import Ouroboros.Consensus.Shelley.Ledger qualified as Shelley
 import Ouroboros.Consensus.Shelley.Ledger.Query (BlockQuery (..))
 import Ouroboros.Network.Block qualified as O
@@ -48,15 +48,15 @@ handleQuery ::
   Query block result ->
   IO result
 handleQuery state = \case
-  BlockQuery (QueryIfCurrentConway q) -> do
-    (_logs, res) <- runChainEffects state $ queryIfCurrentConway q
+  BlockQuery (QueryIfCurrentDijkstra q) -> do
+    (_logs, res) <- runChainEffects state $ queryIfCurrentDijkstra q
     either (printError . show) (pure . Right) res
   BlockQuery (QueryHardFork GetInterpreter) -> do
     AppState _ _ params <- readMVar state
     let C.EraHistory interpreter = emulatorEraHistory params
     pure interpreter
   BlockQuery (QueryHardFork GetCurrentEra) -> do
-    pure $ Consensus.EraIndex (S (S (S (S (S (S (Z (K ())))))))) -- ConwayEra
+    pure $ Consensus.EraIndex (S (S (S (S (S (S (S (Z (K ()))))))))) -- DijkstraEra
   BlockQuery q -> printError $ "Unimplemented BlockQuery received: " ++ show q
   GetSystemStart -> do
     AppState _ _ EmulatorParams {pSlotConfig} <- readMVar state
@@ -69,14 +69,14 @@ handleQuery state = \case
   GetChainPoint -> printError "Unimplemented: GetChainPoint"
   DebugLedgerConfig -> printError "Unimplemented: DebugLedgerConfig"
 
-queryIfCurrentConway ::
-  ( block ~ Shelley.ShelleyBlock (Praos StandardCrypto) ConwayEra,
+queryIfCurrentDijkstra ::
+  ( block ~ Shelley.ShelleyBlock (Praos StandardCrypto) DijkstraEra,
     Members ConcreteEmulatorEffs effs,
     Member (Embed IO) effs
   ) =>
   BlockQuery block a result ->
   Sem effs result
-queryIfCurrentConway = \case
+queryIfCurrentDijkstra = \case
   GetGenesisConfig -> Shelley.compactGenesis . view C.tcShelleyGenesisL . E.pConfig <$> E.getParams
   GetCurrentPParams -> emulatorPParams <$> E.getParams
   GetEpochNo -> do
@@ -89,7 +89,7 @@ queryIfCurrentConway = \case
   GetUTxOByAddress addrs ->
     fromPlutusIndex <$> alaf Ap foldMap (E.utxosAt . C.fromShelleyAddrIsSbe C.shelleyBasedEra) addrs
   GetUTxOByTxIn txIns -> fromPlutusIndex <$> E.utxosAtTxIns (Set.map C.fromShelleyTxIn txIns)
-  q -> printError $ "Unimplemented BlockQuery(QueryIfCurrentConway) received: " ++ show q
+  q -> printError $ "Unimplemented BlockQuery(QueryIfCurrentDijkstra) received: " ++ show q
 
 printError :: (MonadIO m) => String -> m a
 printError s = liftIO (print s) >> error s

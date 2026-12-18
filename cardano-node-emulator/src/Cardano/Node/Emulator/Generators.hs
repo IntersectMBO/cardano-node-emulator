@@ -63,24 +63,31 @@ module Cardano.Node.Emulator.Generators
 where
 
 import Cardano.Api qualified as C
+import Cardano.Api.Experimental qualified as Exp
+import Cardano.Api.Experimental.AnyScriptWitness qualified as Exp
+import Cardano.Api.Experimental.Plutus qualified as ExpPlutus
+import Cardano.Api.Experimental.Tx qualified as Exp
 import Cardano.Crypto.Wallet qualified as Crypto
 import Cardano.Ledger.Api.PParams (ppMaxCollateralInputsL)
+import Cardano.Ledger.Core qualified as Ledger
+import Cardano.Ledger.Plutus.Language qualified as L
 import Cardano.Ledger.Shelley.API (Coin (Coin))
-import Cardano.Node.Emulator.Internal.Node.Params (EmulatorParams (pSlotConfig), testnet)
+import Cardano.Node.Emulator.Internal.Node.Params (EmulatorParams (pSlotConfig), emulatorPParams, testnet)
 import Cardano.Node.Emulator.Internal.Node.TimeSlot (SlotConfig)
 import Cardano.Node.Emulator.Internal.Node.TimeSlot qualified as TimeSlot
 import Cardano.Node.Emulator.Internal.Node.Validation
-  ( elsSlotL,
+  ( createTransaction,
+    elsSlotL,
     elsUtxoL,
     initialState,
     validateCardanoTx,
   )
-import Control.Lens (view, (.~))
-import Control.Monad (guard, replicateM)
+import Control.Lens (view, (.~), (^.))
+import Control.Monad (guard, replicateM, when)
 import Data.Bifunctor (Bifunctor (first))
 import Data.ByteString qualified as BS
 import Data.Default (Default (def), def)
-import Data.Foldable (fold, foldl')
+import Data.Foldable (fold, toList)
 import Data.Function ((&))
 import Data.Functor (($>))
 import Data.List (sort)
@@ -96,34 +103,34 @@ import Hedgehog (Gen, MonadGen, MonadTest, Range)
 import Hedgehog qualified as H
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Ledger
-  ( CardanoTx (CardanoEmulatorEraTx),
-    Interval,
-    POSIXTime (POSIXTime, getPOSIXTime),
-    POSIXTimeRange,
-    Passphrase (Passphrase),
-    PaymentPrivateKey (unPaymentPrivateKey),
-    PaymentPubKey,
-    Slot (Slot),
-    SlotRange,
-    TxOut,
-    ValidationErrorInPhase,
+import Ledger.Address (PaymentPrivateKey (unPaymentPrivateKey), PaymentPubKey, toWitness)
+import Ledger.CardanoWallet qualified as CW
+import Ledger.Crypto (Passphrase (Passphrase))
+import Ledger.Index
+  ( ValidationErrorInPhase,
     ValidationPhase (Phase1, Phase2),
     ValidationResult (FailPhase1, FailPhase2),
-    addCardanoTxWitness,
     createGenesisTransaction,
     minLovelaceTxOutEstimated,
-    pubKeyAddress,
-    toWitness,
+  )
+import Ledger.Scripts qualified as Script
+import Ledger.Slot (Slot (Slot), SlotRange)
+import Ledger.Tx
+  ( CardanoTx (CardanoEmulatorEraTx),
+    TxOut,
+    addCardanoTxWitness,
     txOutValue,
   )
-import Ledger.CardanoWallet qualified as CW
-import Ledger.Scripts qualified as Script
 import Ledger.Tx qualified as Tx
 import Ledger.Tx.CardanoAPI qualified as LC
+import Ledger.Tx.CardanoAPI.Internal qualified as LCI
+import Ledger.V1.Address (pubKeyAddress, toCardanoAddressInEra)
 import Ledger.Value.CardanoAPI qualified as Value
 import Numeric.Natural (Natural)
+import Plutus.Script.Utils.Scripts qualified as PSU
+import PlutusLedgerApi.V1 (POSIXTime (POSIXTime, getPOSIXTime), POSIXTimeRange)
 import PlutusLedgerApi.V1 qualified as V1
+import PlutusLedgerApi.V1.Interval (Interval)
 import PlutusLedgerApi.V1.Interval qualified as Interval
 import PlutusTx (toData)
 import Test.Gen.Cardano.Api.Typed qualified as Gen
@@ -152,7 +159,7 @@ generatorModel =
    in GeneratorModel
         { gmInitialBalance = Map.fromList $ map (,vl) pubKeys,
           gmPubKeys = Set.fromList pubKeys,
-          gmMaxCollateralInputs = Just $ view (ppMaxCollateralInputsL @LC.EmulatorEra) def
+          gmMaxCollateralInputs = Just $ fromIntegral $ view ppMaxCollateralInputsL (emulatorPParams def)
         }
 
 -- | Blockchain for testing the emulator implementation and traces.
@@ -202,10 +209,10 @@ genInitialTransaction ::
   GeneratorModel ->
   Gen (CardanoTx, [TxOut])
 genInitialTransaction GeneratorModel {..} = do
-  let pkAddr pk = either (error . show) id $ LC.toCardanoAddressInEra testnet $ pubKeyAddress pk Nothing
+  let pkAddr pk = either (error . show) id $ toCardanoAddressInEra testnet $ pubKeyAddress pk Nothing
       initialDist = Map.mapKeys pkAddr $ fmap Value.lovelaceToValue gmInitialBalance
   let tx@(CardanoEmulatorEraTx tx') = createGenesisTransaction initialDist
-      txOuts = Tx.TxOut <$> C.txOuts (C.getTxBodyContent $ C.getTxBody tx')
+      txOuts = Tx.TxOut . C.fromShelleyTxOut C.shelleyBasedEra <$> toList (LC.getLedgerTx tx' ^. Ledger.bodyTxL . Ledger.outputsTxBodyL)
   pure (tx, txOuts)
 
 -- | Generate a valid transaction, using the unspent outputs provided.
@@ -218,7 +225,7 @@ genValidTransaction = genValidTransaction' generatorModel
 
 genValidTransactionBody ::
   Mockchain ->
-  Gen (C.TxBodyContent C.BuildTx C.ConwayEra)
+  Gen (Exp.TxBodyContent LC.EmulatorLedgerEra)
 genValidTransactionBody = genValidTransactionBody' generatorModel
 
 -- | Generate a valid transaction, using the unspent outputs provided.
@@ -246,13 +253,13 @@ genValidTransactionSpending' g ins totalVal =
 
 makeTx ::
   (MonadFail m) =>
-  C.TxBodyContent C.BuildTx C.ConwayEra ->
+  Exp.TxBodyContent LC.EmulatorLedgerEra ->
   m CardanoTx
 makeTx bodyContent = do
-  txBody <-
-    either (fail . ("makeTx: Can't create TxBody: " <>) . show) pure $
-      C.createTransactionBody C.shelleyBasedEra bodyContent
-  pure $ signAll $ CardanoEmulatorEraTx $ C.Tx txBody []
+  tx <-
+    either (fail . ("makeTx: Can't create Tx: " <>) . show) pure $
+      createTransaction def (LC.CardanoBuildTx bodyContent)
+  pure $ signAll $ CardanoEmulatorEraTx tx
 
 -- | Generate a valid transaction, using the unspent outputs provided.
 -- Fails if the there are no unspent outputs, or if the total value
@@ -260,7 +267,7 @@ makeTx bodyContent = do
 genValidTransactionBody' ::
   GeneratorModel ->
   Mockchain ->
-  Gen (C.TxBodyContent C.BuildTx C.ConwayEra)
+  Gen (Exp.TxBodyContent LC.EmulatorLedgerEra)
 genValidTransactionBody' g (Mockchain _ ops _) = do
   -- Take a random number of UTXO from the input
   nUtxo <-
@@ -276,7 +283,7 @@ genValidTransactionBodySpending' ::
   GeneratorModel ->
   [C.TxIn] ->
   C.Value ->
-  Gen (C.TxBodyContent C.BuildTx C.ConwayEra)
+  Gen (Exp.TxBodyContent LC.EmulatorLedgerEra)
 genValidTransactionBodySpending' g ins totalVal = do
   mintAmount <- toInteger <$> Gen.int (Range.linear 0 maxBound)
   mintTokenName <- Gen.genAssetName
@@ -296,7 +303,7 @@ genValidTransactionBodySpending' g ins totalVal = do
           -- splitted values which can be associated with it.
           let outValForMint =
                 fromMaybe mempty $
-                  List.find (>= Ledger.minLovelaceTxOutEstimated) $
+                  List.find (>= minLovelaceTxOutEstimated) $
                     List.sort splitOutVals
           Value.lovelaceToValue outValForMint
             <> mv
@@ -306,47 +313,45 @@ genValidTransactionBodySpending' g ins totalVal = do
         either (fail . ("Cannot create outputs: " <>) . show) id $
           traverse (\(v, ppk) -> pubKeyTxOut v ppk Nothing) $
             zip outVals pubKeys
-  let mintWitness =
-        C.PlutusScriptWitness
-          C.PlutusScriptV1InConway
-          C.PlutusScriptV1
-          (C.PScript $ C.examplePlutusScriptAlwaysSucceeds C.WitCtxMint)
-          C.NoScriptDatumForMint
-          (C.unsafeHashableScriptData $ C.fromPlutusData $ toData Script.unitRedeemer)
-          LC.zeroExecutionUnits
-  let txMintValue =
-        if mintAmount == 0
-          then C.TxMintNone
-          else
-            C.TxMintValue
-              C.MaryEraOnwardsConway
-              $ Map.singleton
+  mintWitness <-
+    either (fail . ("Cannot decode the always succeeding script: " <>) . show) pure $
+      ExpPlutus.deserialisePlutusScriptInEra (C.serialiseToRawBytes $ C.examplePlutusScriptAlwaysSucceeds C.WitCtxMint)
+  let anyMintWitness =
+        Exp.AnyScriptWitnessPlutus . Exp.AnyPlutusMintingScriptWitness $
+          ExpPlutus.PlutusScriptWitness
+            L.SPlutusV1
+            (ExpPlutus.PScript mintWitness)
+            ExpPlutus.NoScriptDatum
+            (C.unsafeHashableScriptData $ C.fromPlutusData $ toData Script.unitRedeemer)
+            LC.zeroExecutionUnits
+      txMintValue =
+        Exp.TxMintValue $
+          if mintAmount == 0
+            then mempty
+            else
+              Map.singleton
                 alwaysSucceedPolicyId
-                (fromList [(mintTokenName, C.Quantity mintAmount)], C.BuildTxWith mintWitness)
-      txIns = map (,C.BuildTxWith $ C.KeyWitness C.KeyWitnessForSpending) ins
-  txInsCollateral <-
-    maybe
-      (fail "Cannot gen collateral")
-      (pure . C.TxInsCollateral C.AlonzoEraOnwardsConway . flip take ins . fromIntegral)
-      (gmMaxCollateralInputs g)
-  pure $
-    Tx.emptyTxBodyContent
-      { C.txIns,
-        C.txInsCollateral,
-        C.txMintValue,
-        C.txFee = LC.toCardanoFee fee',
-        C.txOuts = Tx.getTxOut <$> txOutputs
-      }
+                (C.PolicyAssets $ fromList [(mintTokenName, C.Quantity mintAmount)], anyMintWitness)
+      txIns = map (,Exp.AnyKeyWitnessPlaceholder) ins
+      txInsCollateral = maybe [] (flip take ins . fromIntegral) (gmMaxCollateralInputs g)
+  when (isNothing (gmMaxCollateralInputs g)) $ fail "Cannot gen collateral"
+  pure
+    $ Exp.setTxIns txIns
+      . Exp.setTxInsCollateral txInsCollateral
+      . Exp.setTxMintValue txMintValue
+      . Exp.setTxFee fee'
+      . Exp.setTxOuts (Exp.TxOut . C.toShelleyTxOut C.shelleyBasedEra . C.toCtxUTxOTxOut . Tx.getTxOut <$> txOutputs)
+    $ Tx.emptyTxBodyContent
 
 -- | Create a transaction output locked by a public payment key and optionnaly a public stake key.
 pubKeyTxOut ::
   C.Value -> PaymentPubKey -> Maybe V1.StakingCredential -> Either LC.ToCardanoError TxOut
 pubKeyTxOut v pk sk = do
-  aie <- LC.toCardanoAddressInEra testnet $ pubKeyAddress pk sk
+  aie <- toCardanoAddressInEra testnet $ pubKeyAddress pk sk
   pure $ Tx.TxOut $ C.TxOut aie (LC.toCardanoTxOutValue v) C.TxOutDatumNone C.ReferenceScriptNone
 
 -- | Validate a transaction in a mockchain.
-validateMockchain :: Mockchain -> CardanoTx -> Maybe Ledger.ValidationErrorInPhase
+validateMockchain :: Mockchain -> CardanoTx -> Maybe ValidationErrorInPhase
 validateMockchain (Mockchain _ utxo params) tx = result
   where
     cUtxoIndex = LC.fromPlutusIndex $ C.UTxO $ Tx.toCtxUTxOTxOut <$> utxo
@@ -481,9 +486,9 @@ genPassphrase :: (MonadGen m) => m Passphrase
 genPassphrase =
   Passphrase <$> Gen.utf8 (Range.singleton 16) Gen.unicode
 
-alwaysSucceedPolicy :: Script.MintingPolicy
+alwaysSucceedPolicy :: PSU.MintingPolicy
 alwaysSucceedPolicy =
-  Script.MintingPolicy (LC.fromCardanoPlutusScript $ C.examplePlutusScriptAlwaysSucceeds C.WitCtxMint)
+  PSU.MintingPolicy (LCI.fromCardanoPlutusScript $ C.examplePlutusScriptAlwaysSucceeds C.WitCtxMint)
 
 alwaysSucceedPolicyId :: C.PolicyId
 alwaysSucceedPolicyId =

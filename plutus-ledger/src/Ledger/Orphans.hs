@@ -18,13 +18,14 @@ import Data.Aeson.Extras qualified as JSON
 import Data.Aeson.Types qualified as JSON
 import Data.Bifunctor (bimap)
 import Data.ByteArray qualified as BA
+import Data.ByteString qualified as BS
 import Data.Data (Data)
 import Data.Hashable (Hashable)
 import Data.Scientific (floatingOrInteger, scientific)
 import Data.Text qualified as Text
 import GHC.Generics (Generic)
 import Ledger.Crypto (PrivateKey (PrivateKey, getPrivateKey))
-import PlutusLedgerApi.V1 (LedgerBytes, POSIXTime (POSIXTime), TxId (TxId), fromBytes)
+import PlutusLedgerApi.V1 (LedgerBytes, POSIXTime (POSIXTime), TxId (TxId), fromBuiltin, fromBytes)
 import PlutusLedgerApi.V1.Bytes (bytes)
 import PlutusLedgerApi.V1.Scripts (ScriptError)
 import Web.HttpApiData (FromHttpApiData (parseUrlPiece), ToHttpApiData (toUrlPiece))
@@ -47,8 +48,8 @@ instance FromHttpApiData LedgerBytes where
 
 -- | ByteArrayAccess instance for signing support
 instance BA.ByteArrayAccess TxId where
-  length (TxId bis) = BA.length bis
-  withByteArray (TxId bis) = BA.withByteArray bis
+  length (TxId bis) = BA.length (fromBuiltin bis :: BS.ByteString)
+  withByteArray (TxId bis) = BA.withByteArray (fromBuiltin bis :: BS.ByteString)
 
 deriving stock instance Data C.NetworkMagic
 
@@ -56,14 +57,14 @@ deriving stock instance Data C.NetworkId
 
 deriving stock instance Generic C.NetworkId
 
-instance Serialise (C.AddressInEra C.ConwayEra) where
+instance Serialise (C.AddressInEra C.DijkstraEra) where
   encode = encode . C.serialiseToRawBytes
   decode = do
     bs <- decode
     either
       (fail . show)
       pure
-      $ C.deserialiseFromRawBytes (C.AsAddressInEra C.AsConwayEra) bs
+      $ C.deserialiseFromRawBytes (C.AsAddressInEra C.AsDijkstraEra) bs
 
 deriving stock instance Generic C.PolicyId
 

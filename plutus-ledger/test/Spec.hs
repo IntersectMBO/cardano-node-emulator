@@ -6,6 +6,8 @@
 module Main (main, genCardanoBuildTx, genCardanoTx) where
 
 import Cardano.Api qualified as C
+import Cardano.Api.Experimental qualified as Exp
+import Cardano.Api.Experimental.Tx qualified as Exp
 import Data.Aeson qualified as JSON
 import Data.Aeson.Extras qualified as JSON
 import Data.Aeson.Types qualified as Aeson
@@ -16,11 +18,15 @@ import Hedgehog (Property, forAll, fromGenT, property)
 import Hedgehog qualified
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Ledger (Slot (Slot))
 import Ledger.CardanoWallet qualified as CW
+import Ledger.Slot (Slot (Slot))
 import Ledger.Tx.CardanoAPI (CardanoBuildTx (CardanoBuildTx), CardanoTx (CardanoTx))
-import Ledger.Tx.CardanoAPI qualified as CardanoAPI
 import Ledger.Tx.CardanoAPISpec qualified
+import Ledger.Tx.Internal (emptyTxBodyContent)
+import Ledger.V1.CardanoAPI qualified as V1
+import Ledger.V2.CardanoAPI qualified as V2
+import Ledger.V3.CardanoAPI qualified as V3
+import Ledger.V4.CardanoAPI qualified as V4
 import Plutus.Script.Utils.Scripts
   ( MintingPolicyHash (MintingPolicyHash),
     StakeValidatorHash (StakeValidatorHash),
@@ -159,29 +165,32 @@ byteStringJson jsonString value =
     testCase "encoding" $ HUnit.assertEqual "Simple Encode" jsonString (JSON.encode value)
   ]
 
--- | Check that Ord instances of cardano-api's 'TxIn' and plutus-ledger-api's 'TxIn' match.
+-- | Check that Ord instances of cardano-api's 'TxIn' and the output references
+-- of every Plutus version match.
 txInOrdInstanceEquivalenceTest :: Property
 txInOrdInstanceEquivalenceTest = property $ do
   txIns <- sort <$> forAll (Gen.list (Range.singleton 10) Gen.genTxIn)
-  let toPlutus = map CardanoAPI.fromCardanoTxIn
-  let plutusTxIns = sort $ toPlutus txIns
-  Hedgehog.assert $ toPlutus txIns == plutusTxIns
+  Hedgehog.assert $ map V1.fromCardanoTxIn txIns == sort (map V1.fromCardanoTxIn txIns)
+  Hedgehog.assert $ map V2.fromCardanoTxIn txIns == sort (map V2.fromCardanoTxIn txIns)
+  Hedgehog.assert $ map V3.fromCardanoTxIn txIns == sort (map V3.fromCardanoTxIn txIns)
+  Hedgehog.assert $ map V4.fromCardanoTxIn txIns == sort (map V4.fromCardanoTxIn txIns)
 
 genCardanoBuildTx :: Hedgehog.Gen CardanoBuildTx
 genCardanoBuildTx = do
-  tx <- Gen.genTxBodyContent C.ShelleyBasedEraConway
-  let tx' =
-        tx
-          { C.txCertificates = C.TxCertificatesNone,
-            C.txUpdateProposal = C.TxUpdateProposalNone,
-            C.txAuxScripts = onlyPlutusScripts $ C.txAuxScripts tx
-          }
-  pure $ CardanoBuildTx tx'
-  where
-    onlyPlutusScripts C.TxAuxScriptsNone = C.TxAuxScriptsNone
-    onlyPlutusScripts (C.TxAuxScripts p scripts) = C.TxAuxScripts p $ filter isPlutusScript scripts
-    isPlutusScript (C.ScriptInEra _ C.PlutusScript {}) = True
-    isPlutusScript _ = False
+  ins <- Gen.list (Range.linear 1 5) Gen.genTxIn
+  collateral <- Gen.list (Range.linear 0 3) Gen.genTxIn
+  outs <- Gen.list (Range.linear 0 5) $ Gen.genTxOutUTxOContext C.ShelleyBasedEraDijkstra
+  fee <- Gen.genLovelace
+  lower <- Gen.maybe Gen.genSlotNo
+  upper <- Gen.maybe Gen.genSlotNo
+  pure . CardanoBuildTx
+    $ Exp.setTxIns [(i, Exp.AnyKeyWitnessPlaceholder) | i <- ins]
+      . Exp.setTxInsCollateral collateral
+      . Exp.setTxOuts [Exp.TxOut $ C.toShelleyTxOut C.shelleyBasedEra o | o <- outs]
+      . Exp.setTxFee fee
+      . maybe id Exp.setTxValidityLowerBound lower
+      . maybe id Exp.setTxValidityUpperBound upper
+    $ emptyTxBodyContent
 
 -- TODO Unfortunately, there's no way to get a warning if another era has been
 -- added to EraInMode. Alternative way?
@@ -193,7 +202,8 @@ genCardanoTx =
       genMaryEraInCardanoModeTx,
       genAlonzoEraInCardanoModeTx,
       genBabbageEraInCardanoModeTx,
-      genConwayEraInCardanoModeTx
+      genConwayEraInCardanoModeTx,
+      genDijkstraEraInCardanoModeTx
     ]
 
 genShelleyEraInCardanoModeTx :: Hedgehog.Gen CardanoTx
@@ -225,3 +235,8 @@ genConwayEraInCardanoModeTx :: Hedgehog.Gen CardanoTx
 genConwayEraInCardanoModeTx = do
   tx <- fromGenT $ Gen.genTx C.ShelleyBasedEraConway
   pure $ CardanoTx tx C.ShelleyBasedEraConway
+
+genDijkstraEraInCardanoModeTx :: Hedgehog.Gen CardanoTx
+genDijkstraEraInCardanoModeTx = do
+  tx <- fromGenT $ Gen.genTx C.ShelleyBasedEraDijkstra
+  pure $ CardanoTx tx C.ShelleyBasedEraDijkstra
